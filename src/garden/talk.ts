@@ -5,7 +5,7 @@
  * helper if the person has said yes to that, and its answer is checked against what is
  * really there before anything moves.
  */
-import { AREAS, AREA_IDS, isArea, type AreaId, type LookId } from './areas';
+import { AREAS, AREA_IDS, CREATURES, isArea, type AreaId, type LookId } from './areas';
 import { areasOf, daysFrom, inOrder, isPersonal, isStarted, listOf, nextStep, sayDay, sayExactDay, stepsDone, whyHere, type GardenTask } from './model';
 import { fromKey, lifeDay, readThought, sayTime, splitDump } from './thinking';
 
@@ -59,7 +59,7 @@ export function match(phrase: string, tasks: GardenTask[]): GardenTask | null {
 }
 
 const VIEWS: [RegExp, View][] = [
-  [/\b(bubbles?|lanterns?)\b/, 'bubbles'], [/\b(atoms?|rings?|orbits?|how (it|they|things) (all )?fit)\b/, 'atoms'],
+  [/\b(bubbles?|lanterns?|paper bags|luminarias?)\b/, 'bubbles'], [/\b(atoms?|rings?|orbits?|how (it|they|things) (all )?fit)\b/, 'atoms'],
   [/\b(list|line them up|words)\b/, 'list'], [/\b(day by day|calendar|the week|my week|this week)\b/, 'days'], [/\b(home|start screen|one thing)\b/, 'home'],
 ];
 const SETS: [RegExp, Extract<Op, { op: 'set' }>, string][] = [
@@ -163,6 +163,7 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if ((m = s.match(/^(?:make it|go|switch to|turn(?: on)?|use|show me|put it (?:in|on)|i want|change (?:it )?to)(?: the| it| to)* (.+)$/)) && words(s).length < 8) {
     for (const [r, op, say] of SETS) if (r.test(m[1])) return act(say, op);
   }
+  if (!CREATURES && /^(?:hide|lose|send away|get rid of|turn off|bring back|show|show me|where are) (?:the )?(?:creatures|monsters|friends|little guys|characters)$/.test(s)) return act('The creatures are away for now.');
   if (/^(hide|lose|send away|get rid of|turn off) (the )?(creatures|monsters|friends|little guys|characters)$/.test(s)) return act('They’ve gone for a walk.', { op: 'set', key: 'friends', value: false });
   if (/^(bring back|show( me)?|where are) (the )?(creatures|monsters|friends|little guys|characters)$/.test(s)) return act('Here they are.', { op: 'set', key: 'friends', value: true });
   if (/^(stop moving|stop the (movement|motion|moving)|hold still|keep still|no (movement|motion))$/.test(s)) return act('Everything holds still.', { op: 'set', key: 'move', value: 0 });

@@ -35,11 +35,14 @@ export function areaOfDomain(domainId: string): AreaId | null {
   return AREA_IDS.find((id) => AREAS[id].domainId === domainId || AREAS[id].also.includes(domainId)) ?? null;
 }
 
+/** The creatures are resting for now. Their pictures and code stay, so turning this on brings them back. */
+export const CREATURES: boolean = false;
+
 export type LookId = 'garden' | 'tide' | 'paper' | 'plain';
-export const LOOKS: Record<LookId, { name: string; note: string; orb: 'lantern' | 'glass' | 'felt' | null; started: string }> = {
-  garden: { name: 'Zen garden', note: 'Raked sand, moss, paper lanterns', orb: 'lantern', started: 'Lit' },
-  tide: { name: 'Tide pool', note: 'Water, coral, sea glass', orb: 'glass', started: 'Glowing' },
+export const LOOKS: Record<LookId, { name: string; note: string; orb: 'bag' | 'glass' | 'felt' | null; started: string }> = {
   paper: { name: 'Cut paper', note: 'Layered card, felt balls', orb: 'felt', started: 'Stitched' },
+  garden: { name: 'Zen garden', note: 'Raked sand, moss, candles in paper bags', orb: 'bag', started: 'Bright' },
+  tide: { name: 'Tide pool', note: 'Water, coral, sea glass', orb: 'glass', started: 'Glowing' },
   plain: { name: 'Plain', note: 'No scenery, almost no movement', orb: null, started: 'Outlined' },
 };
 export const LOOK_IDS = Object.keys(LOOKS) as LookId[];

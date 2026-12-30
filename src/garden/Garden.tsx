@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AREAS, AREA_IDS, faceUrl, LOOKS, sceneUrl, type AreaId } from './areas';
+import { AREAS, AREA_IDS, CREATURES, faceUrl, LOOKS, sceneUrl, type AreaId } from './areas';
 import type { Helper } from './helper';
 import { FRIEND_ORDER, frameOf, friendSpot, layBubbles } from './layout';
 import { areasOf, changeBubble, firstStep, isStarted, listOf, mainArea, newBubble, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
-import { Face, startedWordOf } from './pieces';
+import { Face, LookContext, startedWordOf } from './pieces';
 import { useGardenSettings, type GardenSettings } from './settings';
 import { AddSheet, FoldsSheet, SortSheet, TaskSheet, YoursSheet } from './sheets';
 import { browserEar, type MakeEar } from './speech';
@@ -69,7 +69,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const last = useRef<string | null>(null), noteTimer = useRef<ReturnType<typeof setTimeout>>(), talkButton = useRef<HTMLButtonElement>(null);
   const [troupe] = useState(() => new Troupe());
 
-  const move = still ? 0 : settings.move, friends = settings.friends && settings.look !== 'plain';
+  const move = still ? 0 : settings.move, friends = CREATURES && settings.friends && settings.look !== 'plain';
   const F = useMemo(() => frameOf(W, H, friends, settings.text === 'large'), [W, H, friends, settings.text]);
   const centered = tasks.find((t) => t.id === center) ?? null;
   const shown: Screen = screen === 'focus' && !centered ? 'home' : screen;
@@ -259,6 +259,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const ideaFor = useMemo(() => { const b = openTask && !openTask.steps.length ? bubble(openTask.id) : null; return b && firstStep(b); }, [openTask, bubble]);
 
   return (
+    <LookContext.Provider value={settings.look}>
     <div ref={setRoot} className={`mm-garden ${talking ? 'talking' : ''} ${talking && !talk.state.live && !talk.state.said && !talk.state.busy ? 'hinting' : ''}`} data-look={settings.look} data-light={settings.light} data-move={move} data-contrast={settings.contrast} data-text={settings.text} data-letters={settings.letters} data-screen={shown} data-shape={shown === 'bubbles' ? shape : undefined}>
       <div className="box" aria-hidden="true">
         {scenery && (down ? <div className="layer flatlayer" style={scenery('X')} /> : <><div className="layer lA" style={scenery('A')} /><div className="layer lB" style={scenery('B')} /></>)}
@@ -290,7 +291,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
       {shown === 'atoms' && (
         <div className="tools">
           {centered ? <><button type="button" onClick={() => setCenter(null)}>Back to {focus ? AREAS[focus].name : 'everything'}</button><button type="button" onClick={() => view.onOpen(centered.id)}>Open this task</button></>
-            : <><button type="button" aria-pressed={!focus} onClick={() => setFocus(null)}>Everything</button>{AREA_IDS.map((a) => <button key={a} type="button" aria-pressed={focus === a} onClick={() => setFocus(focus === a ? null : a)}>{friends && <Face area={a} friends />}{AREAS[a].name}</button>)}</>}
+            : <><button type="button" aria-pressed={!focus} onClick={() => setFocus(null)}>Everything</button>{AREA_IDS.map((a) => <button key={a} type="button" aria-pressed={focus === a} onClick={() => setFocus(focus === a ? null : a)}><Face area={a} friends={friends} />{AREAS[a].name}</button>)}</>}
         </div>
       )}
 
@@ -325,5 +326,6 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
       {open?.kind === 'yours' && <YoursSheet lastChange={lastChange?.words ?? null} onUndo={() => void putBack().then((t) => { setOpen(null); say(t); })} settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
       {open?.kind === 'folds' && <FoldsSheet inside={root} onClose={() => setOpen(null)} />}
     </div>
+    </LookContext.Provider>
   );
 }

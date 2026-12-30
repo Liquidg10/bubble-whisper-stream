@@ -7,7 +7,7 @@
 :where(.mm-garden) u { text-decoration: none; display: block; }
 .mm-garden { --ink: #2b241c; --soft: #5b5044; --plate: #f6f1e7; --plate2: #e7dfd0; --line: #cdbfa9; --act: #3b2a1f; --acti: #fbf6ec; --font: 'Zen Kaku Gothic New',system-ui,sans-serif; --fs: 1; --round: 10px; --bg: #b7aa95; --tag: #f6f1e7; --red: #b3261e; --own: #4d7a3a; --px: 0; --py: 0; color-scheme: light; }
 .mm-garden[data-look=tide] { --ink: #0d2f35; --soft: #335a5e; --plate: #eef8f4; --plate2: #d3eae4; --line: #a9d0c8; --act: #0f4a52; --acti: #f0fbf8; --font: 'Figtree',system-ui,sans-serif; --round: 20px; --bg: #2f8f92; --tag: #eef8f4; }
-.mm-garden[data-look=paper] { --ink: #12343b; --soft: #3d5b5f; --plate: #fff4ec; --plate2: #fbdccb; --line: #efbfa9; --act: #c74f38; --acti: #fff; --font: 'Outfit',system-ui,sans-serif; --round: 4px; --bg: #16505a; --tag: #fff4ec; }
+.mm-garden[data-look=paper] { --ink: #12343b; --soft: #3d5b5f; --plate: #fff4ec; --plate2: #fbdccb; --line: #efbfa9; --act: #14474f; --acti: #fff; --font: 'Outfit',system-ui,sans-serif; --round: 4px; --bg: #16505a; --tag: #fff4ec; }
 .mm-garden[data-look=plain] { --ink: #1a1c1b; --soft: #565b58; --plate: #fff; --plate2: #eceeec; --line: #cfd4d0; --act: #1f2422; --acti: #fff; --font: 'Atkinson Hyperlegible',system-ui,sans-serif; --round: 8px; --bg: #f3f4f2; --tag: #f3f4f2; }
 .mm-garden[data-look=plain][data-light=evening] { --ink: #eceeea; --soft: #a9afaa; --plate: #232725; --plate2: #2f3431; --line: #454c48; --act: #e6e9e4; --acti: #171a18; --bg: #171a18; --tag: #171a18; color-scheme: dark; }
 .mm-garden[data-letters=legible] { --font: 'Atkinson Hyperlegible',system-ui,sans-serif; }
@@ -183,7 +183,7 @@
   .mm-garden .top, .mm-garden .tools, .mm-garden .foot { z-index: 2; }
   .mm-garden .veil, .mm-garden .sheet { z-index: 3; }
 }
-.mm-garden[data-look=garden] .orb.lit i::before, .mm-garden[data-look=tide] .orb.lit i::before { content: ""; position: absolute; inset: 4% 3%; border-radius: 50%; background: radial-gradient(circle at 50% 62%,rgba(255,226,150,.98) 0,rgba(255,205,112,.72) 38%,rgba(255,190,96,.18) 68%,transparent 76%); }
+.mm-garden[data-look=tide] .orb.lit i::before { content: ""; position: absolute; inset: 4% 3%; border-radius: 50%; background: radial-gradient(circle at 50% 62%,rgba(255,226,150,.98) 0,rgba(255,205,112,.72) 38%,rgba(255,190,96,.18) 68%,transparent 76%); }
 .mm-garden[data-look=garden] .orb.lit i { filter: drop-shadow(0 0 calc(var(--d)*.10) rgba(255,206,120,.85)); }
 .mm-garden[data-look=tide] .orb.lit i::before { background: radial-gradient(circle at 50% 62%,rgba(255,250,214,.96) 0,rgba(255,238,170,.62) 40%,transparent 74%); }
 .mm-garden[data-look=tide] .orb.lit i { filter: drop-shadow(0 0 calc(var(--d)*.10) rgba(255,246,200,.8)); }
@@ -236,8 +236,23 @@
 .mm-garden .layer.flatlayer { inset: 0; background-position: 50% 50%; }
 .mm-garden .orb.inpage { position: relative; margin: 0; transform: none; }
 .mm-garden .orb.core { z-index: 1; }
+/* Coral here would read as red, and red is kept for what needs attention. */
+.mm-garden[data-look=paper] :is(.acts .go, .tools button[aria-pressed=true]) { box-shadow: 0 0 0 3px var(--plate); }
+.mm-garden[data-look=paper] .orb.core b { color: inherit; }
+/* Without the creatures, a part of life is a small ball made of whatever the look is made of. */
+.mm-garden .miniball { position: absolute; width: 26px; height: 26px; pointer-events: none; }
+.mm-garden .miniball :is(img, u) { width: 100%; height: 100%; border-radius: 50%; object-fit: contain; }
+.mm-garden .ofarea { position: absolute; width: 52px; height: 52px; transform: translate(-50%,-50%); pointer-events: none; }
+.mm-garden .ofarea :is(img, u) { width: 100%; height: 100%; border-radius: 50%; object-fit: contain; }
+.mm-garden .line .faces img.ball { height: 24px; margin-left: 2px; }
+.mm-garden .touch img.ball { width: 46px; height: 46px; justify-self: center; }
+.mm-garden .fors img.ball { height: 34px; }
+.mm-garden :is(.tools, .adds) img.ball { width: 22px; height: 22px; margin: 0 2px 0 -4px; }
+/* A paper bag is narrower than a ball, so its words are too. */
+.mm-garden[data-look=garden] .orb b { inset: 20% 17% 8%; }
+.mm-garden[data-look=garden] .orb i::after { inset: 12% 16% 6%; border-radius: 6%; }
 /* Red is a seal pressed on by hand. It marks attention, never lateness. */
-.mm-garden .seal { position: absolute; right: 9%; top: 9%; width: 17px; height: 17px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2.5px var(--plate); animation: garden-bob var(--t,7s) ease-in-out infinite alternate; pointer-events: none; }
+.mm-garden .seal { position: absolute; right: 9%; top: 9%; width: 17px; height: 17px; border-radius: 50%; background: var(--red); z-index: 1; box-shadow: 0 0 0 2.5px var(--plate); animation: garden-bob var(--t,7s) ease-in-out infinite alternate; pointer-events: none; }
 .mm-garden[data-move="0"] .seal { animation: none; }
 .mm-garden canvas.leaving { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; }
 

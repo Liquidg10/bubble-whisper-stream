@@ -1,5 +1,5 @@
 /**
- * How a finished task leaves: it bursts like a paper lantern, or folds into paper birds
+ * How a finished task leaves: it bursts like a paper bag, or folds into paper birds
  * and flies off. Drawn on one canvas over the garden, which is gone when they are.
  */
 export type Leaving = 'burst' | 'birds';

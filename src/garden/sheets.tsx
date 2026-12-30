@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router-dom';
-import { AREAS, AREA_IDS, LOOK_IDS, LOOKS, thumbUrl, type AreaId } from './areas';
+import { AREAS, AREA_IDS, CREATURES, LOOK_IDS, LOOKS, thumbUrl, type AreaId } from './areas';
 import { daysFrom, isStarted, LEVELS, listOf, newStep, sayDay, sayExactDay, sayLength, sayWhen, stepsDone, whyHere, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
 import { Choice, Face, Orb, Pin } from './pieces';
 import type { GardenSettings } from './settings';
@@ -203,9 +203,11 @@ export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastC
           </button>
         ))}
       </div>
-      <h2>Creatures</h2>
-      <Choice label="Creatures" value={s.friends} options={[[true, 'Living here'], [false, 'Not here']]} onPick={(friends) => onChange({ friends })} />
-      {s.look === 'plain' && s.friends && <p className="small">They stay out of the plain look.</p>}
+      {CREATURES && <>
+        <h2>Creatures</h2>
+        <Choice label="Creatures" value={s.friends} options={[[true, 'Living here'], [false, 'Not here']]} onPick={(friends) => onChange({ friends })} />
+        {s.look === 'plain' && s.friends && <p className="small">They stay out of the plain look.</p>}
+      </>}
       <h2>Movement</h2>
       <Choice label="Movement" value={s.move} options={[[0, 'Still'], [1, 'Gentle'], [2, 'Lively']]} onPick={(move) => onChange({ move })} />
       <h2>How much at once</h2>

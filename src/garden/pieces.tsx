@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { AREAS, faceUrl, orbUrl, type AreaId, type LookId } from './areas';
 import { isStarted, mainArea, sayLength, sayWhen, type GardenTask } from './model';
 
@@ -6,9 +6,9 @@ const GRAY = ['#dcd9d0', '#6f6a60'] as const;
 
 /** Long names get smaller letters, and very long ones end early. The whole name is one press away. */
 const short = (title: string, d: number) => { const most = d < 90 ? 30 : d < 120 ? 38 : 48; return title.length > most ? `${title.slice(0, most - 2).replace(/\s+\S*$/, '')}…` : title; };
-const letters = (title: string, d: number) => {
+const letters = (title: string, d: number, wide: number) => {
   const longest = Math.min(13, Math.max(...title.split(/\s+/).map((w) => w.length))), fit = Math.max(13, Math.min(19, d * 0.135)) * (title.length > 34 ? 0.82 : title.length > 24 ? 0.9 : 1);
-  return Math.max(11, Math.min(fit, d * 0.8 / (longest * 0.62)));
+  return Math.max(11, Math.min(fit, d * wide / (longest * 0.62)));
 };
 
 export const Pin = () => <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 3h8l-1.2 6.2L18 13v2h-5v6l-1 1.5L11 21v-6H6v-2l3.2-3.8z" /></svg>;
@@ -24,7 +24,7 @@ interface OrbProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   extra?: React.ReactNode;
 }
 
-/** One task, as a paper lantern, sea glass, a felt ball or a plain circle. */
+/** One task, as a paper bag with a candle in it, sea glass, a felt ball or a plain circle. */
 export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, d, at, lit, touched, extra, className = '', children, style, ...rest }, ref) => {
   const area = mainArea(task as GardenTask), started = lit ?? isStarted(task as GardenTask), src = orbUrl(look, area, started);
   const [pale, deep] = area ? AREAS[area].tint : GRAY, Tag = (rest.onClick ? 'button' : 'div') as 'button';
@@ -33,7 +33,7 @@ export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, 
       ref={ref} {...(rest.onClick && { type: 'button' })} {...rest}
       className={`orb ${started ? 'lit' : ''} ${src ? '' : 'flat'} ${area ? '' : 'plainorb'} ${at ? '' : 'inpage'} ${touched ? 'touched' : ''} ${className}`}
       style={{
-        '--d': `${d}px`, '--f': `${letters(short(task.title, d), d).toFixed(1)}px`, '--t': `${6 + (task.title.length % 5)}s`, '--c': pale, '--ci': deep,
+        '--d': `${d}px`, '--f': `${letters(short(task.title, d), d, look === 'garden' ? 0.62 : 0.8).toFixed(1)}px`, '--t': `${6 + (task.title.length % 5)}s`, '--c': pale, '--ci': deep,
         ...(at && { '--x': `${at.x.toFixed(1)}px`, '--y': `${at.y.toFixed(1)}px` }), ...style,
       } as React.CSSProperties}
     >
@@ -50,9 +50,14 @@ Orb.displayName = 'Orb';
 /** How a task is read out by a screen reader. */
 export const orbLabel = (t: GardenTask, now: Date) => [t.title, sayWhen(t, now), sayLength(t.minutes), isStarted(t) && 'started', t.pinned && 'pinned', t.matters && 'needs more attention'].filter(Boolean).join(', ');
 
-/** The creature for a part of life, or a dot of its color where the creatures are not wanted. */
+/** Which look is on, for small pictures that belong to it. */
+export const LookContext = createContext<LookId>('plain');
+
+/** The creature for a part of life. Without them, a small paper bag, sea glass or felt ball in its color, or a dot. */
 export function Face({ area, friends, className }: { area: AreaId; friends: boolean; className?: string }) {
-  return friends ? <img alt="" className={className} src={faceUrl(area)} /> : <u className={className} style={{ background: AREAS[area].tint[1] }} />;
+  const src = orbUrl(useContext(LookContext), area, false);
+  if (friends || src) return <img alt="" className={`${friends ? '' : 'ball'} ${className ?? ''}`} src={friends ? faceUrl(area) : src} />;
+  return <u className={className} style={{ background: AREAS[area].tint[0], border: `3px solid ${AREAS[area].tint[1]}` }} />;
 }
 
 /** A row of choices where one is on. */

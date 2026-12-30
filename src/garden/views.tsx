@@ -171,7 +171,7 @@ export function AtomsView({ tasks, now, F, look, friends, touched, focus, onOpen
         const others = areasOf(s.task).filter((a) => a !== (focus ?? areasOf(s.task)[0])).slice(0, 3);
         return (
           <Orb key={s.task.id} data-task={s.task.id} task={s.task} look={look} d={s.d} at={s} touched={touched.get(s.task.id)} aria-label={orbLabel(s.task, now)} onClick={() => onOpen(s.task.id)}
-            extra={others.map((a, i) => { const turn = (-52 + i * 104) * Math.PI / 180, r = s.d * 0.47, x = s.d / 2 + Math.sin(turn) * r, y = s.d / 2 - Math.cos(turn) * r; return friends ? <img key={a} className="mini" alt="" src={faceUrl(a)} style={{ left: x - 18, top: y - 25 }} /> : <u key={a} className="minidot" style={{ background: AREAS[a].tint[1], left: x - 8, top: y - 8 }} />; })} />
+            extra={others.map((a, i) => { const turn = (friends ? -52 + i * 104 : [-52, 100, 208][i]) * Math.PI / 180, r = s.d * 0.47, x = s.d / 2 + Math.sin(turn) * r, y = s.d / 2 - Math.cos(turn) * r; return friends ? <img key={a} className="mini" alt="" src={faceUrl(a)} style={{ left: x - 18, top: y - 25 }} /> : <span key={a} className="miniball" style={{ left: x - 13, top: y - 13 }}><Face area={a} friends={false} /></span>; })} />
         );
       })}
     </>
@@ -189,7 +189,7 @@ export function OneAtomView({ task, tasks, now, F, look, friends, touched, onOpe
         return touch && (
           <React.Fragment key={o.area}>
             {friends ? <div className={`friend ${touch.sure ? '' : 'maybe'}`} style={{ left: o.x, top: o.y + o.face * 0.1, height: o.face }}><img alt="" src={faceUrl(o.area)} /></div>
-              : <div className="orb flat" style={{ '--x': `${o.x}px`, '--y': `${o.y - 24}px`, '--d': '44px', '--c': AREAS[o.area].tint[1] } as React.CSSProperties}><i /></div>}
+              : <div className={`ofarea ${touch.sure ? '' : 'maybe'}`} style={{ left: o.x, top: o.y - 24 }}><Face area={o.area} friends={false} /></div>}
             <div className="fx" style={{ left: o.x, top: o.y + 6, '--w': `${o.w}px` } as React.CSSProperties}><strong>{touch.sure ? `${touch.takes ? 'Takes from ' : ''}${AREAS[o.area].name}` : `Maybe ${AREAS[o.area].name}`}</strong>{touch.why}</div>
           </React.Fragment>
         );

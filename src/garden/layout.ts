@@ -142,7 +142,7 @@ export interface DayLayout { spots: (Spot & { labelW: number })[]; rows: DayRow[
 export function layDays(tasks: GardenTask[], F: Frame): DayLayout {
   const items = tasks.filter((t) => t.day != null && t.day < 7), cols = F.small ? 2 : 3, x0 = F.small ? 84 : F.l + 110, cw = (F.r - x0) / cols;
   const days = Array.from({ length: 7 }, (_, day) => ({ day, items: items.filter((t) => Math.max(0, t.day) === day) }));
-  const bottom = F.floor - (F.friend ? F.friend * 0.74 : 0), lines = days.map((d) => Math.max(1, Math.ceil(d.items.length / cols)));
+  const bottom = F.floor - (F.friend ? F.friend * 0.74 : 46), lines = days.map((d) => Math.max(1, Math.ceil(d.items.length / cols)));
   const rh = (bottom - F.top - 4) / lines.reduce((a, b) => a + b, 0), d = Math.min(F.small ? 54 : 66, rh - 4);
   const rows: DayRow[] = [], spots: DayLayout['spots'] = [];
   let y = F.top + 2;

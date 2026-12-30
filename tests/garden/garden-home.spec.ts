@@ -77,8 +77,18 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await openGarden(page);
       await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
       await page.getByRole('button', { name: 'Atoms' }).click();
-      await expect(page.locator('.stage .orb')).toHaveCount(TASKS.length);
+      await expect(page.locator('.stage button.orb')).toHaveCount(TASKS.length);
       for (const t of TASKS) expect(await saved(page, t.id)).toEqual(t);
+    });
+
+    test('opens in cut paper with nobody in it, and the other looks are one press away', async ({ page }) => {
+      await openGarden(page, TASKS, { move: 0, friends: true });
+      await expect(page.locator('.mm-garden')).toHaveAttribute('data-look', 'paper');
+      for (const view of ['Bubbles', 'Atoms']) { await page.getByRole('button', { name: view }).click(); await expect(page.locator('.friend, img[src*="/c_"]')).toHaveCount(0); }
+      await page.locator('.yours').click();
+      await expect(page.getByRole('radiogroup', { name: 'Creatures' })).toHaveCount(0);
+      await page.getByRole('button', { name: /Zen garden/ }).click();
+      await expect(page.locator('.mm-garden')).toHaveAttribute('data-look', 'garden');
     });
 
     test('dragging up brings a task closer, and undo puts it back', async ({ page }) => {
@@ -129,7 +139,7 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await page.reload();
       await expect(page.locator('[data-testid=canvas-action-dock]')).toBeVisible();
       await page.getByRole('button', { name: 'More destinations' }).click();
-      await page.getByText('Zen garden home').click();
+      await page.getByText('New home').click();
       await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
     });
 

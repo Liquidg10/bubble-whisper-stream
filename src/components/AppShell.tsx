@@ -205,7 +205,7 @@ export const AppShell: React.FC = () => {
                   {index === moreGroups.length - 1 && !gardenHome && (
                     <DropdownMenuItem asChild className="min-h-11 gap-3 rounded-lg">
                       <Link to="/" onClick={() => chooseHome(true)}>
-                        <Sprout className="h-4 w-4" aria-hidden="true" />Zen garden home
+                        <Sprout className="h-4 w-4" aria-hidden="true" />New home
                       </Link>
                     </DropdownMenuItem>
                   )}

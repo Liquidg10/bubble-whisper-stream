@@ -25,7 +25,7 @@ const CASES: Case[] = [
   ["start the invoice",'start','invoice'],["let's start the pitch",'start','deck'],
   ["what does the brakes affect",'atom','brakes'],["why should I cancel the gym",'atom','gym'],
   ["show me family stuff",'show'],["show me atoms",'show'],["go home",'show'],["show me the list",'show'],["take me to bubbles",'show'],["open the brakes",'open','brakes'],
-  ["make it evening",'set'],["go dark",'set'],["switch to cut paper",'set'],["show me the tide pool",'set'],["hide the creatures",'set'],["stop moving",'set'],
+  ["make it evening",'set'],["go dark",'set'],["switch to cut paper",'set'],["show me the tide pool",'set'],["stop moving",'set'],
   ["the pitch really matters",'matters','deck'],["delete the gym",'remove','gym'],["undo",'undo'],["Undo that.",'undo'],["help me sort",'sort'],["that's all",'END'],["Okay, thanks",'END'],
   // these must NOT be taken as a plain request
   ["I need to call the plumber tomorrow",null],["buy milk",null],["show up early to the meeting",null],["I did a lot today and I'm tired",null],["get tickets for the show on Friday",null],["put up the shelf on Friday",null],["finish the taxes",null],["start running",null],["I had a dentist who was mean",null],["do the laundry on Friday",null],["change the oil on Friday",null],
@@ -77,6 +77,8 @@ describe('going down the list', () => {
     expect(severalHere('add milk and add bread', scene)).toBeNull();
   });
 });
+
+it('says the creatures are away while they are switched off', () => { for (const said of ['hide the creatures', 'bring back the little guys']) expect(understandHere(said, scene)).toEqual({ say: 'The creatures are away for now.', ops: [] }); });
 
 describe('asking which day', () => {
   const friday = new Date(2027, 0, 1, 10, 0), c = { ...scene, now: friday };

@@ -16,7 +16,7 @@ export interface GardenSettings {
   /** Longer sentences may go to the AI helper. Null means nobody has asked yet. */
   helper: boolean | null;
 }
-const DEFAULTS: GardenSettings = { look: 'garden', light: 'day', friends: true, move: 1, crowd: 'all', contrast: 'normal', text: 'normal', letters: 'look', loud: false, helper: null };
+const DEFAULTS: GardenSettings = { look: 'paper', light: 'day', friends: true, move: 1, crowd: 'all', contrast: 'normal', text: 'normal', letters: 'look', loud: false, helper: null };
 const ALLOWED: { [K in keyof GardenSettings]: readonly GardenSettings[K][] } = {
   look: LOOK_IDS, light: ['day', 'evening'], friends: [true, false], move: [0, 1, 2], crowd: ['few', 'some', 'all'],
   contrast: ['normal', 'strong'], text: ['normal', 'large'], letters: ['look', 'legible'], loud: [true, false], helper: [true, false, null],
