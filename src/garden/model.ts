@@ -48,7 +48,12 @@ export interface GardenTask {
   others: string[];
   steps: Step[];
   ties: Tie[];
+  /** Needs more attention than the rest, so it wears red. Only ever the person's own call. */
   matters: boolean;
+  /** Said to be under way, or set aside. Null means the steps tell. */
+  working: boolean | null;
+  /** Everything after the first line, and whatever was written about it. */
+  notes: string;
   /** Kept at the top by the person, whatever its date. */
   pinned: boolean;
   /** Not yet looked at in the quick sort. */
@@ -60,7 +65,7 @@ export interface GardenTask {
 }
 
 /** The garden's own small record, kept inside the bubble's metadata. */
-interface GardenNote { pin?: boolean; x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean }
+interface GardenNote { pin?: boolean; working?: boolean; x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean }
 const noteOf = (task: Pick<Task, 'metadata'>): GardenNote => {
   const note = task.metadata?.garden as unknown;
   return note && typeof note === 'object' && !Array.isArray(note) ? note as GardenNote : {};
@@ -130,6 +135,8 @@ export function readGardenTask(bubble: Bubble, now: Date): GardenTask {
     steps: steps.filter((s) => s && typeof s.title === 'string').map((s) => ({ id: s.id, title: s.title, done: !!s.completed })),
     ties: [],
     matters: note.matters ?? (matrix?.importance ?? 0) >= 2,
+    working: typeof note.working === 'boolean' ? note.working : null,
+    notes: [(bubble.content ?? '').split('\n').slice(1).join('\n'), bubble.caption ?? ''].map((s) => s.trim()).filter(Boolean).join('\n\n'),
     pinned: !!note.pin,
     unsorted: !matrix && !date && !horizon,
     x: finite(note.x) ? Math.max(0, Math.min(1, note.x)) : restingX(bubble.id),
@@ -183,7 +190,18 @@ export const areasOf = (t: GardenTask): AreaId[] => t.touches.map((x) => x.area)
 export const mainArea = (t: GardenTask): AreaId | null => t.touches[0]?.area ?? null;
 export const nextStep = (t: GardenTask): Step | null => t.steps.find((s) => !s.done) ?? null;
 export const stepsDone = (t: GardenTask) => t.steps.filter((s) => s.done).length;
-export const isStarted = (t: GardenTask) => t.steps.some((s) => s.done) && t.steps.some((s) => !s.done);
+export const isStarted = (t: GardenTask) => t.working ?? (t.steps.some((s) => s.done) && t.steps.some((s) => !s.done));
+
+const OWN: AreaId[] = ['home', 'body', 'family'];
+/** The person's own life, as opposed to work and money. */
+export const isPersonal = (t: GardenTask) => OWN.includes(mainArea(t));
+
+/** The list, in the order someone goes down it. Nothing is called Today: this week is enough. */
+export const SECTIONS = ['Pinned', 'This week', 'Working on now', 'Later', 'No date'] as const;
+export function inOrder(tasks: readonly GardenTask[]): { name: (typeof SECTIONS)[number]; tasks: GardenTask[] }[] {
+  const of = (t: GardenTask) => (t.pinned ? 0 : isStarted(t) ? 2 : t.level < 2 ? 1 : t.level + 1);
+  return SECTIONS.map((name, i) => ({ name, tasks: tasks.filter((t) => of(t) === i) })).filter((s) => s.tasks.length);
+}
 
 /* ---------- saying it ---------- */
 export function sayDay(day: number, now: Date, short = false): string {
@@ -204,13 +222,13 @@ export function sayWhen(t: Pick<GardenTask, 'day' | 'time' | 'level'>, now: Date
 /** Why a task is where it is, in words the person can check. */
 export function whyHere(t: GardenTask, now: Date): string {
   const day = t.day == null ? '' : `${sayDay(t.day, now)}${t.time && t.day >= 0 ? ` at ${sayTime(t.time)}` : ''}`.replace(/^(T|L|Y)(?=oday|omorrow|ast|esterday)/, (c) => c.toLowerCase());
-  const also = [t.matters && 'it matters to you', isStarted(t) && 'you’ve started it'].filter(Boolean) as string[], and = also.length ? ` and ${listOf(also)}` : '';
-  if (t.pinned) return `You pinned it to the top${day ? `. It’s for ${day}` : ''}.`;
-  if (t.level === 3) return 'No date, so it rests at the bottom until you want it.';
-  if (t.day == null) return `You put it in ${LEVELS[t.level]}${and}.`;
-  if (t.day < 0) return `It was for ${day}, so it stays near the top.`;
-  if (t.level === 0) return `At the top because it’s for ${day}${and}.`;
-  return `It’s for ${day}${and}. It rises as the day gets closer.`;
+  const and = isStarted(t) ? ' and you’ve started it' : '', red = t.matters ? ' It needs more attention.' : '';
+  if (t.pinned) return `You pinned it to the top${day ? `. It’s for ${day}` : ''}.${red}`;
+  if (t.level === 3) return `No date, so it rests at the bottom until you want it.${red}`;
+  if (t.day == null) return t.level ? `You put it in ${LEVELS[t.level]}${and}.${red}` : `You put it near the top${and}.${red}`;
+  if (t.day < 0) return `It was for ${day}, so it stays near the top.${red}`;
+  if (t.level === 0) return `At the top because it’s for ${day}${and}.${red}`;
+  return `It’s for ${day}${and}.${red || ' It rises as the day gets closer.'}`;
 }
 export function sayLength(minutes: number | null): string {
   if (minutes == null) return '';
@@ -233,6 +251,8 @@ export interface Change {
   steps?: Step[];
   done?: boolean;
   pin?: boolean;
+  working?: boolean;
+  notes?: string;
 }
 export const newStep = (title: string): Step => ({ id: crypto.randomUUID(), title, done: false });
 
@@ -264,7 +284,11 @@ function setDay(task: Task, day: number | null, time: string | null, now: Date) 
 
 export function changeBubble(bubble: Bubble, change: Change, now: Date): Bubble {
   return edited(bubble, (task) => {
-    if (change.title?.trim()) task.title = change.title.trim();
+    // Only the first line is the name. What comes after it is notes, and a new name leaves those alone.
+    const [name, ...rest] = (task.title ?? '').split('\n');
+    if (change.title?.trim()) task.title = [change.title.trim(), ...rest].join('\n');
+    if (change.notes !== undefined) { task.title = change.title?.trim() || name; task.description = change.notes.trim() || undefined; }
+    if (change.working !== undefined) jot(task, { working: change.working });
     if (change.day !== undefined && !finite(task.start)) setDay(task, change.day, change.time ?? null, now);
     if (change.minutes) {
       task.estimatedMinutes = change.minutes;
@@ -278,7 +302,7 @@ export function changeBubble(bubble: Bubble, change: Change, now: Date): Bubble 
     }
     if (change.pin !== undefined) jot(task, { pin: change.pin || undefined });
     if (change.steps) task.metadata = { ...task.metadata, outliner: { ...task.metadata?.outliner, steps: change.steps.map((s) => ({ ...task.metadata?.outliner?.steps?.find((o) => o.id === s.id), id: s.id, title: s.title, completed: s.done })) } };
-    if (change.done !== undefined) { task.completed = change.done; jot(task, { doneAt: change.done ? now.getTime() : undefined }); }
+    if (change.done !== undefined) { task.completed = change.done; jot(task, { doneAt: change.done ? now.getTime() : undefined, working: undefined }); }
   });
 }
 

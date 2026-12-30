@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Helper } from './helper';
 import { hush, speak, type Ear, type EarTrouble, type MakeEar } from './speech';
-import { addedHere, checkAnswer, helperPrompt, pickDay, understandHere, type Plan, type Scene } from './talk';
+import { addedHere, checkAnswer, helperPrompt, pickDay, severalHere, understandHere, type Plan, type Scene } from './talk';
 
 /** People pause to think. This long without a word means they are done. */
 const PAUSE = 1300;
@@ -60,7 +60,7 @@ export function useTalk(options: Options) {
     const mayAsk = !!helper && (how.helper ?? allowed ?? true);
     busy.current = true;
     show({ said, answer: '', undo: false, offer: null, asks: null, days: null, live: '' });
-    let plan = how.plan ?? (how.anyway ? addedHere(said, c.now, true) : mayAsk && long ? null : understandHere(said, c)), failed = false;
+    let plan = how.plan ?? (how.anyway ? addedHere(said, c.now, true) : mayAsk && long ? severalHere(said, c) : understandHere(said, c)), failed = false;
     if (!plan && !how.anyway && mayAsk) {
       const simple = long ? null : addedHere(said, c.now);
       if (simple) plan = simple;

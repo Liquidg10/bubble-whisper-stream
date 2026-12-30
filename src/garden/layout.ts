@@ -188,7 +188,8 @@ export function layAtoms(all: GardenTask[], look: LookId, focus: AreaId | null, 
     }
   });
   const tags = RING.map((k): Tag | null => {
-    const text = ['Today', 'This week', 'Later'][k];
+    const text = ['', 'This week', 'Later'][k];
+    if (!text) return null;
     if (small) {
       const near = spots.filter((s) => ringOf(s.task) === k && s.x - s.d / 2 < 92);
       const y = near.length ? Math.max(...near.map((s) => s.y + s.d / 2)) + 15 : nearestY(rings[k].filter((p) => p[1] < c[1]), 30);

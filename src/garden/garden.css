@@ -5,7 +5,7 @@
 :where(.mm-garden) button { cursor: pointer; border: 0; background: none; padding: 0; min-width: 0; }
 :where(.mm-garden) :is(h1, h2, h3) { font-family: inherit; letter-spacing: normal; }
 :where(.mm-garden) u { text-decoration: none; display: block; }
-.mm-garden { --ink: #2b241c; --soft: #5b5044; --plate: #f6f1e7; --plate2: #e7dfd0; --line: #cdbfa9; --act: #3b2a1f; --acti: #fbf6ec; --font: 'Zen Kaku Gothic New',system-ui,sans-serif; --fs: 1; --round: 10px; --bg: #b7aa95; --tag: #f6f1e7; --px: 0; --py: 0; color-scheme: light; }
+.mm-garden { --ink: #2b241c; --soft: #5b5044; --plate: #f6f1e7; --plate2: #e7dfd0; --line: #cdbfa9; --act: #3b2a1f; --acti: #fbf6ec; --font: 'Zen Kaku Gothic New',system-ui,sans-serif; --fs: 1; --round: 10px; --bg: #b7aa95; --tag: #f6f1e7; --red: #b3261e; --own: #4d7a3a; --px: 0; --py: 0; color-scheme: light; }
 .mm-garden[data-look=tide] { --ink: #0d2f35; --soft: #335a5e; --plate: #eef8f4; --plate2: #d3eae4; --line: #a9d0c8; --act: #0f4a52; --acti: #f0fbf8; --font: 'Figtree',system-ui,sans-serif; --round: 20px; --bg: #2f8f92; --tag: #eef8f4; }
 .mm-garden[data-look=paper] { --ink: #12343b; --soft: #3d5b5f; --plate: #fff4ec; --plate2: #fbdccb; --line: #efbfa9; --act: #c74f38; --acti: #fff; --font: 'Outfit',system-ui,sans-serif; --round: 4px; --bg: #16505a; --tag: #fff4ec; }
 .mm-garden[data-look=plain] { --ink: #1a1c1b; --soft: #565b58; --plate: #fff; --plate2: #eceeec; --line: #cfd4d0; --act: #1f2422; --acti: #fff; --font: 'Atkinson Hyperlegible',system-ui,sans-serif; --round: 8px; --bg: #f3f4f2; --tag: #f3f4f2; }
@@ -93,9 +93,18 @@
 .mm-garden .lines { position: absolute; overflow-y: auto; background: var(--plate); border-radius: var(--round); left: 50%; transform: translateX(-50%); width: min(640px,calc(100vw - 24px)); animation: garden-in .35s ease-out; padding: 4px 0; }
 @keyframes garden-in { from { opacity: 0; } }
 .mm-garden .lines h2 { margin: 0; padding: 14px 18px 4px; font-size: calc(15px*var(--fs)); color: var(--soft); font-weight: 700; }
-.mm-garden .line { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 7px 18px; min-height: 60px; }
+.mm-garden .line { position: relative; display: grid; grid-template-columns: 48px minmax(0,1fr) auto; gap: 12px; align-items: center; width: 100%; padding: 4px 18px 4px 16px; min-height: 60px; }
+.mm-garden .line .what { text-align: left; min-height: 52px; }
+.mm-garden .line .num { width: 44px; height: 44px; border-radius: 50%; background: var(--plate2); font-weight: 700; font-variant-numeric: tabular-nums; transition: transform .15s; }
+.mm-garden .line .num:hover { transform: scale(1.12); }
+.mm-garden .line .num:active { transform: scale(.86); }
+.mm-garden .line .num.red { background: var(--red); color: #fff; }
+.mm-garden .line.own::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 5px; border-radius: 0 4px 4px 0; background: var(--own); }
+.mm-garden .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 12px 18px 0; font-size: calc(14px*var(--fs)); color: var(--soft); }
+.mm-garden .key span { display: inline-flex; align-items: center; gap: 7px; }
+.mm-garden .key i { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
+.mm-garden .key i.own { width: 5px; height: 16px; border-radius: 3px; background: var(--own); }
 .mm-garden .line+.line { border-top: 1px solid var(--plate2); }
-.mm-garden .line .pic { width: 46px; height: 46px; background: center/contain no-repeat; border-radius: 50%; }
 .mm-garden .line b { display: block; font-weight: 700; line-height: 1.2; }
 .mm-garden .line .what span { display: block; color: var(--soft); font-size: calc(14px*var(--fs)); }
 .mm-garden .line .faces { display: flex; }
@@ -227,6 +236,40 @@
 .mm-garden .layer.flatlayer { inset: 0; background-position: 50% 50%; }
 .mm-garden .orb.inpage { position: relative; margin: 0; transform: none; }
 .mm-garden .orb.core { z-index: 1; }
+/* Red is a seal pressed on by hand. It marks attention, never lateness. */
+.mm-garden .seal { position: absolute; right: 9%; top: 9%; width: 17px; height: 17px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2.5px var(--plate); animation: garden-bob var(--t,7s) ease-in-out infinite alternate; pointer-events: none; }
+.mm-garden[data-move="0"] .seal { animation: none; }
+.mm-garden canvas.leaving { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; }
+
+/* Something held up to read. It sits over the garden and under the talking. */
+.mm-garden .reader { position: fixed; z-index: 2; left: 50%; top: 76px; transform: translateX(-50%); width: min(720px,calc(100vw - 32px)); max-height: calc(100% - 172px); overflow-y: auto; overscroll-behavior: contain; padding: 34px 40px 28px; background: var(--plate); border-radius: calc(var(--round) + 4px); box-shadow: 0 2px 0 var(--line), 0 30px 80px #1a100899; animation: garden-unfold .42s cubic-bezier(.2,.9,.3,1); }
+.mm-garden .reader:focus { outline: 0; }
+.mm-garden.talking .reader { max-height: calc(100% - 270px); }
+.mm-garden .reader h1 { margin: 0; font-size: calc(clamp(28px,4.4vw,42px)*var(--fs)); line-height: 1.08; font-weight: 700; text-wrap: balance; }
+.mm-garden .reader h2 { margin: 24px 0 6px; font-size: calc(17px*var(--fs)); color: var(--soft); font-weight: 700; }
+.mm-garden .reader .lead { margin: 10px 0 0; font-size: calc(17px*var(--fs)); color: var(--soft); }
+.mm-garden .reader .lead .seal { position: static; display: inline-block; width: 13px; height: 13px; margin-right: 9px; box-shadow: none; animation: none; }
+.mm-garden .reader .notes { margin-top: 20px; font-size: calc(21px*var(--fs)); line-height: 1.5; overflow-wrap: anywhere; }
+.mm-garden .reader .notes p { margin: 0 0 .8em; white-space: pre-line; }
+.mm-garden .reader ol { list-style: decimal; margin: 0; padding-left: 1.4em; font-size: calc(19px*var(--fs)); line-height: 1.6; }
+.mm-garden .reader .did { color: var(--soft); text-decoration: line-through; }
+.mm-garden .fors { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px 26px; }
+.mm-garden .fors li { display: flex; align-items: center; gap: 10px; }
+.mm-garden .fors img { height: 44px; }
+.mm-garden .fors u { width: 18px; height: 18px; border-radius: 50%; }
+.mm-garden .fors b { display: block; line-height: 1.2; }
+.mm-garden .reader .ends button { flex: 0 1 auto; min-width: 128px; }
+@keyframes garden-unfold { from { opacity: 0; clip-path: inset(46% 0 46% 0); transform: translateX(-50%) scale(.96); } 60% { opacity: 1; } to { clip-path: inset(-90px -90px -90px -90px); transform: translateX(-50%); } }
+.mm-garden[data-move="0"] .reader { animation: none; }
+@media (max-width: 759px) {
+  .mm-garden .reader { top: 64px; padding: 24px 20px 20px; max-height: calc(100% - 146px); }
+  .mm-garden.talking .reader { max-height: calc(100% - 250px); }
+  .mm-garden[data-shape=list] .heard .said { display: none; }
+  .mm-garden[data-shape=list] .chips { margin-top: 8px; }
+  .mm-garden .reader .notes { font-size: calc(19px*var(--fs)); }
+}
+.mm-garden .sheet textarea { font: inherit; color: inherit; width: 100%; border: 0; border-radius: var(--round); background: var(--plate2); padding: 12px 14px; resize: vertical; line-height: 1.4; }
+.mm-garden .sheet textarea::placeholder { color: var(--soft); opacity: 1; }
 /* A pin says the person put it there, not the date. */
 .mm-garden .orb .pin { position: absolute; top: -5px; left: calc(50% - 13px); width: 26px; height: 26px; display: grid; place-content: center; border-radius: 50%; background: var(--act); color: var(--acti); box-shadow: 0 0 0 2px var(--plate); animation: garden-bob var(--t,7s) ease-in-out infinite alternate; }
 .mm-garden[data-move="0"] .orb .pin { animation: none; }
@@ -246,7 +289,6 @@
 .mm-garden .plainorb i, .mm-garden i.plainorb { filter: grayscale(1) brightness(1.06); }
 .mm-garden .lit.plainorb i { filter: none; }
 .mm-garden .orb.touched::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 4px solid var(--act); animation: garden-ringout 3.2s ease-out forwards; pointer-events: none; }
-.mm-garden .line .pic.lit { background-image: radial-gradient(circle at 50% 60%, rgba(255,226,150,.96), rgba(255,205,112,.75) 40%, transparent 72%), var(--pic, none); box-shadow: 0 0 10px rgba(255,206,120,.8); }
 .mm-garden .line.touched { background: var(--plate2); }
 .mm-garden .friend.maybe { opacity: .55; }
 .mm-garden .saywrap { max-width: 100%; }

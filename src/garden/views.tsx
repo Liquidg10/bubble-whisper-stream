@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { AREAS, faceUrl, orbUrl, type AreaId, type LookId } from './areas';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AREAS, faceUrl, type AreaId, type LookId } from './areas';
 import { curvePath, dayAtHeight, dayOfRow, layAtoms, layBubbles, layDays, layOneAtom, sizeOf, type Curve, type Frame, type Point, type Spot } from './layout';
-import { areasOf, isStarted, LEVELS, listOf, nextStep, sayDay, sayLength, sayWhen, stepsDone, whyHere, type Finished, type GardenTask } from './model';
-import { Face, Orb, orbLabel, Pin } from './pieces';
+import { areasOf, inOrder, isPersonal, isStarted, LEVELS, listOf, nextStep, sayLength, sayWhen, stepsDone, whyHere, type Finished, type GardenTask } from './model';
+import { Face, Orb, orbLabel } from './pieces';
+import { addDays, lifeDay } from './thinking';
 
 export interface ViewProps {
   tasks: GardenTask[]; now: Date; F: Frame; look: LookId; friends: boolean;
@@ -56,7 +57,7 @@ export function BubblesView({ tasks, now, F, look, touched, onOpen, onMove }: Vi
   return (
     <>
       <div className="marks" aria-hidden="true">
-        {at.bands.map((b, i) => <div key={i} className={`mark ${i ? '' : 'first'}`} style={{ top: b[0] }}><span className="tag">{LEVELS[i]}</span></div>)}
+        {at.bands.map((b, i) => i !== 1 && <div key={i} className={`mark ${i ? '' : 'first'}`} style={{ top: b[0] }}><span className="tag">{i ? LEVELS[i] : 'This week'}</span></div>)}
       </div>
       {at.spots.map((s) => {
         const held = drag.held?.id === s.task.id ? drag.held : null;
@@ -72,7 +73,7 @@ export function DaysView({ tasks, now, F, look, touched, onOpen, onMove }: ViewP
   return (
     <>
       <div className="marks" aria-hidden="true">
-        {at.rows.map((r, i) => <div key={r.day} className={`mark ${i ? '' : 'first'}`} style={{ top: r.y }}><span className="tag">{i ? `${sayDay(r.day, now, true).replace('Tomorrow', new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toLocaleDateString('en-US', { weekday: 'short' }))}` : 'Today'}</span></div>)}
+        {at.rows.map((r, i) => <div key={r.day} className={`mark ${i ? '' : 'first'}`} style={{ top: r.y }}><span className="tag">{addDays(lifeDay(now), r.day).toLocaleDateString('en-US', { weekday: 'short' })}</span></div>)}
       </div>
       {at.spots.map((s) => {
         const held = drag.held?.id === s.task.id ? drag.held : null;
@@ -87,21 +88,46 @@ export function DaysView({ tasks, now, F, look, touched, onOpen, onMove }: ViewP
   );
 }
 
-export function ListView({ tasks, finished, now, F, look, friends, touched, onOpen, onBack }: ViewProps & { finished: Finished[]; onBack: (d: Finished) => void }) {
-  const groups: [string, GardenTask[]][] = [['Pinned', tasks.filter((t) => t.pinned)], ...LEVELS.map((name, level): [string, GardenTask[]] => [name, tasks.filter((t) => !t.pinned && t.level === level)])];
+/** Lines glide to their new places, so a list that sorts itself can be followed by eye. */
+function useGlide(still: boolean, touched: Map<string, number>) {
+  const box = useRef<HTMLDivElement>(null), was = useRef<Map<string, number> | null>(null);
+  useLayoutEffect(() => {
+    const lines = [...box.current.querySelectorAll<HTMLElement>('.line[data-task]')], now = new Map(lines.map((el) => [el.dataset.task, el.offsetTop])), before = was.current;
+    was.current = now;
+    if (!before || still || !box.current.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    for (const el of lines) {
+      const from = before.get(el.dataset.task), by = from === undefined ? 0 : from - el.offsetTop;
+      if (from === undefined) el.animate([{ opacity: 0, transform: 'translateX(-26px)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.3,1)' });
+      else if (Math.abs(by) > 1) el.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 720, easing: 'cubic-bezier(.3,.9,.3,1)' });
+    }
+  });
+  useEffect(() => { if (touched.size) box.current.querySelector('.line.touched')?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' }); }, [touched, still]);
+  return box;
+}
+
+interface ListProps extends ViewProps { finished: Finished[]; still: boolean; talking: boolean; onDone: (t: GardenTask) => void; onBack: (d: Finished) => void }
+/** Everything in the order someone goes down it. Pressing a number finishes that one. */
+export function ListView({ tasks, finished, now, F, friends, touched, still, talking, onOpen, onDone, onBack }: ListProps) {
+  const box = useGlide(still, touched), sections = inOrder(tasks);
+  let n = 0;
   return (
-    <div className="lines" style={{ top: F.top + 2, bottom: F.H - F.floor + F.friend * 0.62 }} tabIndex={-1}>
-      {groups.map(([name, its]) => its.length > 0 && (
+    <div ref={box} className="lines" style={{ top: F.top + 2, bottom: F.H - F.floor + (talking && F.small ? 150 : 8) }} tabIndex={-1}>
+      {(tasks.some((t) => t.matters) || tasks.some(isPersonal)) && <p className="key">{tasks.some((t) => t.matters) && <span><i className="red" />Needs more attention</span>}{tasks.some(isPersonal) && <span><i className="own" />Your own life</span>}</p>}
+      {sections.map(({ name, tasks: its }) => (
         <section key={name} aria-label={name}>
           <h2>{name}</h2>
           {its.map((t) => {
-            const area = areasOf(t)[0] ?? null, src = orbUrl(look, area, isStarted(t));
+            n++;
             return (
-              <button key={t.id} type="button" className={`line ${touched.has(t.id) ? 'touched' : ''}`} data-task={t.id} onClick={() => onOpen(t.id)}>
-                <i className={`pic ${area ? '' : 'plainorb'} ${isStarted(t) && src ? 'lit' : ''}`} style={src ? { '--pic': `url(${src})`, ...(!isStarted(t) && { backgroundImage: `url(${src})` }) } as React.CSSProperties : { backgroundColor: area ? AREAS[area].tint[0] : '#dcd9d0' }} />
-                <span className="what"><b>{t.title}</b><span>{[t.pinned || t.level || t.day < 0 ? sayWhen(t, now) : t.time && sayWhen(t, now), sayLength(t.minutes), isStarted(t) && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span></span>
-                <span className="faces">{areasOf(t).map((a) => <Face key={a} area={a} friends={friends} />)}<span className="sr-only">{listOf(areasOf(t).map((a) => AREAS[a].name))}</span></span>
-              </button>
+              <div key={t.id} className={`line ${touched.has(t.id) ? 'touched' : ''} ${isPersonal(t) ? 'own' : ''}`} data-task={t.id}>
+                <button type="button" className={`num ${t.matters ? 'red' : ''}`} aria-label={`Finish “${t.title}”`} title="Done with it" onClick={() => onDone(t)}>{n}</button>
+                <button type="button" className="what" onClick={() => onOpen(t.id)}>
+                  <b>{t.title}</b>
+                  <span>{[t.pinned || t.day != null || t.level === 2 ? sayWhen(t, now) : '', sayLength(t.minutes), stepsDone(t) > 0 && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span>
+                  <span className="sr-only">{[t.matters && 'needs more attention', isPersonal(t) && 'your own life', listOf(areasOf(t).map((a) => AREAS[a].name))].filter(Boolean).join(', ')}</span>
+                </button>
+                <span className="faces" aria-hidden="true">{areasOf(t).map((a) => <Face key={a} area={a} friends={friends} />)}</span>
+              </div>
             );
           })}
         </section>
@@ -190,7 +216,7 @@ export function HomeView({ tasks, now, F, look, pick, skip, onOpen, onStart, onE
   if (!t) return (
     <div className="next" style={{ top: F.H * 0.3 }}>
       {back && <p className="hello">Good to see you.</p>}
-      <h1>{tasks.length ? 'Nothing needs you today' : 'Nothing here yet'}</h1>
+      <h1>{tasks.length ? 'Nothing needs you right now' : 'Nothing here yet'}</h1>
       <p>{tasks.length ? 'Everything left can wait.' : 'Say what’s on your mind, in any order. It’ll find its place.'}</p>
       <div className="row">{tasks.length ? <button type="button" onClick={onLook}>See what’s below</button> : <><button type="button" className="go" onClick={onTalk}>Talk</button><button type="button" onClick={onAdd}>Type one</button></>}</div>
     </div>

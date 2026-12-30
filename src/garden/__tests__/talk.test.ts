@@ -1,6 +1,7 @@
+import { inOrder } from '../model';
 import { describe, expect, it } from 'vitest';
 import { newBubble, readGarden, tieBubbles, type NewTask } from '../model';
-import { addedHere, checkAnswer, helperPrompt, pickDay, understandHere, type Scene } from '../talk';
+import { addedHere, checkAnswer, helperPrompt, pickDay, severalHere, understandHere, type Scene } from '../talk';
 import { lifeDay } from '../thinking';
 
 const now = new Date(2026, 11, 30, 10, 0); // Wednesday
@@ -44,6 +45,36 @@ describe('plain requests, worked out on the device', () => {
     expect(addedHere('remind me to call mom Sunday for 20 minutes', now)?.ops).toMatchObject([{ op: 'add', title: 'Call mom', minutes: 20 }]);
     expect(addedHere('I need to call the plumber tomorrow and I need to buy stamps', now)?.ops).toHaveLength(2);
     expect(addedHere('so tired today', now)).toBeNull();
+  });
+});
+
+describe('going down the list', () => {
+  const op = (said: string, c = scene) => understandHere(said, c)?.ops[0];
+  it.each([
+    ['the brakes need attention', 'matters', 'brakes', true], ['make the gym red', 'matters', 'gym', true], ['mark the brakes red', 'matters', 'brakes', true], ['flag the invoice', 'matters', 'invoice', true],
+    ['take the red off the brakes', 'matters', 'brakes', false], ["the gym doesn't need attention", 'matters', 'gym', false],
+    ["I'm working on the brakes", 'working', 'brakes', true], ['put the invoice aside', 'working', 'invoice', false], ["I'm done working on the brakes", 'working', 'brakes', false],
+  ])('%s', (said, name, id, yes) => { expect(op(said)).toEqual({ op: name, id, yes }); });
+  it.each(['pull up the brakes', 'let me see the brakes', 'let me read the brakes', 'throw up the brakes on the screen', 'put the brakes up on the screen', 'show me the notes on the brakes'])('%s', (said) => { expect(op(said)).toEqual({ op: 'read', id: 'brakes' }); });
+  it('"let me see that shit" is the last thing talked about', () => { expect(op('let me see that shit', { ...scene, last: 'gym' })).toEqual({ op: 'read', id: 'gym' }); });
+  it('never makes up an email', () => {
+    for (const said of ['pull up the email from Kimberly', 'let me see my inbox', 'open that email']) expect(understandHere(said, scene)).toEqual({ say: 'I can’t see your email from here yet.', ops: [{ op: 'mail' }] });
+  });
+  it('"okay" puts a held-up thing away, and otherwise is not a request', () => {
+    expect(op('got it', { ...scene, reading: true })).toEqual({ op: 'put-away' });
+    expect(understandHere('okay', scene)).toBeNull();
+  });
+  it('numbers are the ones on the list', () => {
+    const order = inOrder(scene.tasks).flatMap((s) => s.tasks);
+    expect(op('finish number 2')).toEqual({ op: 'done', id: order[1].id });
+    expect(op('blow up 1')).toEqual({ op: 'done', id: order[0].id });
+    expect(op('let me see number three')).toEqual({ op: 'read', id: order[2].id });
+    expect(op('finish number 40')).toBeUndefined();
+  });
+  it('sorts several things said in one breath, only when every part is clear', () => {
+    expect(understandHere('I finished the invoice, move the gym to next Monday and the brakes need attention', scene)?.ops.map((o) => [o.op, (o as { id: string }).id])).toEqual([['done', 'invoice'], ['move', 'gym'], ['matters', 'brakes']]);
+    expect(severalHere('I finished the invoice and the weather is weird', scene)).toBeNull();
+    expect(severalHere('add milk and add bread', scene)).toBeNull();
   });
 });
 

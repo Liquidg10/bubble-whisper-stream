@@ -35,6 +35,15 @@ function Words({ value, label, placeholder, big, onSave }: { value: string; labe
   return <input type="text" className={big ? 'big' : 'words'} aria-label={label} placeholder={placeholder} value={text} maxLength={160} autoComplete="off" onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
 }
 
+function Notes({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value), latest = useRef({ text, value, onSave });
+  latest.current = { text, value, onSave };
+  useEffect(() => setText(value), [value]);
+  const save = () => { const t = latest.current.text.trim(); if (t !== latest.current.value) latest.current.onSave(t); };
+  useEffect(() => () => save(), []);
+  return <textarea aria-label="Notes" placeholder="Paste an email or a list, anything you’ll want to read later." value={text} rows={Math.min(8, Math.max(2, text.split('\n').length + 1))} maxLength={20000} onChange={(e) => setText(e.target.value)} onBlur={save} />;
+}
+
 const LEVEL_DAY: Record<Level, number | null> = { 0: 0, 1: 3, 2: 12, 3: null };
 const LENGTHS = [[10, '10 min'], [30, '30 min'], [60, '1 hour'], [180, 'Longer']] as const;
 const lengthOf = (m: number | null) => (m == null ? null : m <= 10 ? 10 : m <= 30 ? 30 : m <= 60 ? 60 : 180);
@@ -54,9 +63,9 @@ interface TaskSheetProps {
   onTie: (id: string) => void;
   /** One small way to begin, when there are no steps yet. */
   idea: string | null;
-  onDone: () => void; onRemove: () => void; onAtom: () => void; onOpen: (id: string) => void; onClose: () => void;
+  onDone: () => void; onRemove: () => void; onAtom: () => void; onRead: () => void; onOpen: (id: string) => void; onClose: () => void;
 }
-export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onOpen, onClose }: TaskSheetProps) {
+export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onRead, onOpen, onClose }: TaskSheetProps) {
   const [step, setStep] = useState(''), [tying, setTying] = useState(false);
   const free = AREA_IDS.filter((a) => !t.touches.some((x) => x.area === a));
   const addStep = () => { if (!step.trim()) return; onChange({ steps: [...t.steps, newStep(step.trim())] }); setStep(''); };
@@ -69,13 +78,18 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange
 
       <h2>When</h2>
       {t.fixed ? <p>{sayWhen(t, now)}. It comes from your calendar, so its day changes there.</p> : <>
-        <Choice label="When" value={t.level} options={LEVELS.map((n, i) => [i as Level, n] as const)} onPick={(l) => onChange({ day: LEVEL_DAY[l], time: null })} />
+        <Choice label="When" value={Math.max(1, t.level) as Level} options={LEVELS.slice(1).map((n, i) => [(i + 1) as Level, n] as const)} onPick={(l) => { if (l !== Math.max(1, t.level)) onChange({ day: LEVEL_DAY[l], time: null }); }} />
         <div className="when">
           <p>{whyHere(t, now)}</p>
           <label className="date">Pick a day<input type="date" value={dateValue} onChange={(e) => pickDate(e.target.value)} /></label>
         </div>
       </>}
+      <button type="button" className="plain pinit" aria-pressed={isStarted(t)} onClick={() => onChange({ working: !isStarted(t) })}>{isStarted(t) ? 'Working on it now' : 'I’m working on it'}</button>{' '}
       <button type="button" className="plain pinit" aria-pressed={t.pinned} onClick={() => onChange({ pin: !t.pinned })}><Pin />{t.pinned ? 'Pinned to the top' : 'Pin it to the top'}</button>
+
+      <h2>Notes</h2>
+      <Notes value={t.notes} onSave={(notes) => onChange({ notes })} />
+      {t.notes && <button type="button" className="plain" onClick={onRead}>Hold it up to read</button>}
 
       <h2>What it does for you</h2>
       {t.touches.map((x) => <TouchRow key={x.area} touch={x} friends={friends} onTouch={(to) => onTouch(x.area, to)} />)}
@@ -108,8 +122,8 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange
 
       <h2>How long it takes</h2>
       <Choice label="How long it takes" value={lengthOf(t.minutes)} options={LENGTHS} onPick={(minutes) => onChange({ minutes })} />
-      <h2>Does it matter to you?</h2>
-      <Choice label="Does it matter to you?" value={t.matters} options={[[true, 'It matters'], [false, 'Not really']]} onPick={(matters) => onChange({ matters })} />
+      <h2>Does it need more attention?</h2>
+      <Choice label="Does it need more attention?" value={t.matters} options={[[true, 'Yes, make it red'], [false, 'Not really']]} onPick={(matters) => onChange({ matters })} />
 
       <div className="ends"><button type="button" className="go" onClick={onDone}>Done</button><button type="button" onClick={onAtom}>See it in Atoms</button><button type="button" onClick={onRemove}>Remove</button></div>
     </Sheet>
@@ -167,9 +181,9 @@ export function SortSheet({ task, at, of, look, inside, onAnswer, onClose }: { t
     <Sheet title="Help me sort" hideTitle middle inside={inside} onClose={onClose}>
       <div className="ask">
         <Orb task={task} look={look} d={150} />
-        <h3 aria-live="polite">{first ? 'Does this one matter to you?' : 'Does it have to be soon?'}</h3>
+        <h3 aria-live="polite">{first ? 'Does this one need more attention?' : 'Does it have to be soon?'}</h3>
         <p>{at} of {of}</p>
-        <div className="ends">{first ? <><button type="button" onClick={() => setMatters(true)}>It matters</button><button type="button" onClick={() => setMatters(false)}>Not really</button></> : <><button type="button" onClick={() => onAnswer(matters, true)}>Soon</button><button type="button" onClick={() => onAnswer(matters, false)}>It can wait</button></>}</div>
+        <div className="ends">{first ? <><button type="button" onClick={() => setMatters(true)}>Yes, make it red</button><button type="button" onClick={() => setMatters(false)}>Not really</button></> : <><button type="button" onClick={() => onAnswer(matters, true)}>Soon</button><button type="button" onClick={() => onAnswer(matters, false)}>It can wait</button></>}</div>
       </div>
     </Sheet>
   );
@@ -219,9 +233,9 @@ const FOLDS: [string, string][] = [
   ['Matrix', 'Help me sort, in Bubbles. Two questions, and the task floats or sinks. The four boxes side by side are still in the old Matrix.'],
   ['Board', 'A task lights up once you’ve started it, and its steps are inside. Columns you named yourself are still in the old Board.'],
   ['Pinboard', 'Drag a task sideways and it stays there. Things with no date rest on the floor. Up and down now means when.'],
-  ['List', 'Line them up, in Bubbles. The same tasks, as words.'],
+  ['List', 'Line them up, in Bubbles. This week, then what you’re working on, then the rest. Press a number and it’s done.'],
   ['Calendar', 'Day by day, in Bubbles, and the rings in Atoms. Hours and months are still in Calendar.'],
-  ['Timeline', 'Left out here, because its moods were guesswork.'],
+  ['Timeline', 'What you finished this week is at the end of the list. The moods it used to show were guesswork, so they’re gone.'],
 ];
 export function FoldsSheet({ inside, onClose }: { inside: HTMLElement | null; onClose: () => void }) {
   return <Sheet title="Where each view went" inside={inside} onClose={onClose}><dl className="fold">{FOLDS.map(([a, b]) => <React.Fragment key={a}><dt>{a}</dt><dd>{b}</dd></React.Fragment>)}</dl></Sheet>;

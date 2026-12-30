@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Bubble } from '@/types/bubble';
-import { belongsInGarden, changeBubble, firstStep, newBubble, placeOf, readFinished, readGarden, whyHere, readGardenTask, touchBubble, tieBubbles, untieBubble } from '../model';
+import { belongsInGarden, changeBubble, firstStep, inOrder, isPersonal, isStarted, newBubble, placeOf, readFinished, readGarden, whyHere, readGardenTask, touchBubble, tieBubbles, untieBubble } from '../model';
 
 const now = new Date(2026, 11, 30, 10, 0), DAY = 864e5;
 const old = (over: Partial<Bubble> = {}): Bubble => ({ id: 'a', type: 'Task', content: 'Send tax papers', createdAt: 1, updatedAt: 1, x: 100, y: 50, size: 0.5, tags: [], ...over } as Bubble);
@@ -48,6 +48,26 @@ describe('pins, reasons and finished things', () => {
     expect(readFinished([here, board, ago], now).map((d) => d.title)).toEqual(['Call the dentist', 'Cancel the gym']);
   });
   it('offers a first step only when it has a real one', () => { expect(firstStep(old({ content: 'Tidy the garage' }))).toBe('Choose one small surface or area to start with'); expect(firstStep(old({ content: 'Fix the tap' }))).toBeNull(); });
+});
+
+describe('the order someone goes down', () => {
+  const make = (title: string, day: number | null, how: Parameters<typeof changeBubble>[1] = {}) => changeBubble(newBubble({ title, day }, now), how, now);
+  it('is this week, then what is under way, then the rest, and nothing is called Today', () => {
+    const tasks = readGarden([make('Later thing', 20), make('Someday', null), make('Under way', 12, { working: true }), make('For today', 0), make('Friday thing', 2), make('Held', 30, { pin: true })], now);
+    expect(inOrder(tasks).map((s) => [s.name, s.tasks.map((t) => t.title)])).toEqual([['Pinned', ['Held']], ['This week', ['For today', 'Friday thing']], ['Working on now', ['Under way']], ['Later', ['Later thing']], ['No date', ['Someday']]]);
+  });
+  it('setting something aside wins over its ticked steps', () => {
+    const b = make('Taxes', 2, { steps: [{ id: '1', title: 'a', done: true }, { id: '2', title: 'b', done: false }] });
+    expect(isStarted(read(b))).toBe(true);
+    expect(isStarted(read(changeBubble(b, { working: false }, now)))).toBe(false);
+  });
+  it('a new name keeps the notes, and notes can be changed on their own', () => {
+    const b = old({ content: 'Call Sam\nabout the car', caption: 'He is in after two' });
+    expect(read(b).notes).toBe('about the car\n\nHe is in after two');
+    expect(read(changeBubble(b, { title: 'Ring Sam' }, now))).toMatchObject({ title: 'Ring Sam', notes: 'about the car\n\nHe is in after two' });
+    expect(read(changeBubble(b, { notes: 'Just the car' }, now))).toMatchObject({ title: 'Call Sam', notes: 'Just the car' });
+  });
+  it('their own life is told apart from work and money', () => { expect(['Buy groceries', 'Send the invoice to the client'].map((title) => isPersonal(read(make(title, 1))))).toEqual([true, false]); });
 });
 
 describe('parts of life', () => {

@@ -180,6 +180,44 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect.poll(async () => (await saved(page, 'books'))!.metadata.canonicalTask.due).toBeTruthy();
     });
 
+    test('talking puts the list in order, and holds a thing up to read until told', async ({ page }) => {
+      await openGarden(page, TASKS.map((t) => (t.id === 'brakes' ? { ...t, caption: 'Front pads and rotors.\n\nAsk about Friday morning.' } : t)));
+      await page.getByRole('button', { name: 'Talk', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Listening' })).toBeVisible();
+      await say(page, 'I finished the invoice, the flights need attention and I am working on the form');
+      await expect(page.locator('.lines h2')).toHaveText(['This week', 'Working on now', 'Later', 'No date', 'Done this week']);
+      await expect(page.locator('.lines')).not.toContainText('Send the invoiceToday');
+      await expect(page.getByRole('region', { name: 'Working on now' }).locator('[data-task=form]')).toBeVisible();
+      await expect(page.locator('[data-task=flights] .num.red')).toBeVisible();
+      await say(page, 'let me see the brakes');
+      const held = page.getByRole('dialog', { name: 'Get the brakes fixed' });
+      await expect(held).toContainText('Ask about Friday morning.');
+      const { violations } = await new AxeBuilder({ page }).include('.mm-garden').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+      expect(violations.map((v) => `${v.id} ${v.nodes[0].target.join(' ')}`)).toEqual([]);
+      await say(page, 'got it');
+      await expect(held).toBeHidden();
+      await say(page, 'pull up the email from Sam');
+      await expect(page.getByRole('dialog', { name: 'Your email isn’t connected here yet' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
+
+    test('a finished task leaves with a show, or quietly when movement is off', async ({ page }) => {
+      await openGarden(page, TASKS, { move: 1 });
+      await page.getByRole('button', { name: 'Bubbles' }).click();
+      await page.getByRole('button', { name: 'Line them up' }).click();
+      await page.getByRole('button', { name: 'Finish “Sign the trip form”' }).click();
+      await expect(page.locator('canvas.leaving')).toHaveCount(1);
+      expect((await saved(page, 'form'))!.completed).toBe(true);
+      await expect(page.locator('canvas.leaving')).toHaveCount(0, { timeout: 9000 });
+      await page.locator('.yours').click();
+      await page.getByRole('radiogroup', { name: /mov/i }).getByRole('radio').first().click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Finish “Get the brakes fixed”' }).click();
+      await expect.poll(async () => (await saved(page, 'brakes'))!.completed).toBe(true);
+      await expect(page.locator('canvas.leaving')).toHaveCount(0);
+    });
+
     test('a task checked off on the board is done in the garden, and can come back', async ({ page }) => {
       await openGarden(page);
       await page.goto('/kanban');
