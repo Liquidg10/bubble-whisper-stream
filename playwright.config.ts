@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { oldHome } from './tests/helpers/home';
 
 const externalBaseURL = process.env.PLAYWRIGHT_TEST_BASE_URL;
 
@@ -23,6 +24,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: externalBaseURL || 'http://localhost:4173',
+    storageState: oldHome(externalBaseURL || 'http://localhost:4173'),
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure'
@@ -36,6 +38,11 @@ export default defineConfig({
       },
       // Release evidence: selectors and routes reconciled with the current UI.
       testMatch: '**/e2e/current-ui-smoke.spec.ts'
+    },
+    {
+      name: 'chromium-garden',
+      use: { ...devices['Desktop Chrome'], storageState: { cookies: [], origins: [] } },
+      testMatch: '**/garden/garden-home.spec.ts'
     },
     {
       name: 'chromium-e2e-legacy',

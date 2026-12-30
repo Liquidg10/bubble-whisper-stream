@@ -111,7 +111,7 @@ for (const viewport of [
       expect(html).toMatch(/src="\/assets\/index-[\w-]+\.js"/u);
       expect(html).not.toContain('/@vite/client');
       await expect(page.getByRole('button', { name: 'Start with 3 guide bubbles' })).toBeVisible();
-      expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.')))).toEqual([]);
+      expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.') && key !== 'flags.gardenHome'))).toEqual([]);
       await page.getByRole('button', { name: 'Start with 3 guide bubbles' }).click();
       await expect.poll(async () => (await savedBubbles(page)).length).toBe(3);
       const sourceId = (await savedBubbles(page)).find(bubble => bubble.content === sourceTitle)!.id;
@@ -220,7 +220,7 @@ for (const viewport of [
       await expectAccessible(page, '.garden-family', 'family');
       await page.screenshot({ path: testInfo.outputPath('production-persistent-family.png'), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-      expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.')))).toEqual([]);
+      expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.') && key !== 'flags.gardenHome'))).toEqual([]);
       expect(localAssets.some(path => path.includes('mountApplication'))).toBe(true);
       expect(errors).toEqual([]);
     });

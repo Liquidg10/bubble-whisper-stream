@@ -1,0 +1,221 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Link } from 'react-router-dom';
+import { AREAS, AREA_IDS, LOOK_IDS, LOOKS, thumbUrl, type AreaId } from './areas';
+import { isStarted, LEVELS, listOf, newStep, sayDay, sayLength, sayWhen, stepsDone, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
+import { Choice, Face, Orb } from './pieces';
+import type { GardenSettings } from './settings';
+import { canSpeak } from './speech';
+import { fromKey, lifeDay, readThought, sayTime } from './thinking';
+
+/** A sheet over the garden. Esc, the backdrop and Close all put it away. */
+export function Sheet({ title, middle, hideTitle, autoFocus, inside, onClose, children }: { title: string; middle?: boolean; hideTitle?: boolean; /** Put the cursor in the first field. Off by default, so a phone's keyboard stays down. */ autoFocus?: boolean; inside: HTMLElement | null; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <Dialog.Portal container={inside}>
+        <Dialog.Overlay className="veil" />
+        <Dialog.Content className={`sheet ${middle ? 'mid' : ''}`} aria-describedby={undefined} tabIndex={-1} onOpenAutoFocus={(e) => { if (autoFocus) return; e.preventDefault(); (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }}>
+          <Dialog.Title className={hideTitle ? 'sr-only' : ''}>{title}</Dialog.Title>
+          {children}
+          <Dialog.Close className="x">Close</Dialog.Close>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** Words that save themselves when you leave them. */
+function Words({ value, label, placeholder, big, onSave }: { value: string; label: string; placeholder?: string; big?: boolean; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value), latest = useRef({ text, value, onSave });
+  latest.current = { text, value, onSave };
+  useEffect(() => setText(value), [value]);
+  const save = () => { const t = latest.current.text.trim(); if (t !== latest.current.value) latest.current.onSave(t); };
+  // Closing the sheet with the words still open keeps them too.
+  useEffect(() => () => save(), []);
+  return <input type="text" className={big ? 'big' : 'words'} aria-label={label} placeholder={placeholder} value={text} maxLength={160} autoComplete="off" onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
+}
+
+const LEVEL_DAY: Record<Level, number | null> = { 0: 0, 1: 3, 2: 12, 3: null };
+const LENGTHS = [[10, '10 min'], [30, '30 min'], [60, '1 hour'], [180, 'Longer']] as const;
+const lengthOf = (m: number | null) => (m == null ? null : m <= 10 ? 10 : m <= 30 ? 30 : m <= 60 ? 60 : 180);
+
+/** Ticks right away, then follows what was saved. */
+function Tick({ done, title, onTick }: { done: boolean; title: string; onTick: (done: boolean) => void }) {
+  const [on, setOn] = useState(done);
+  useEffect(() => { setOn(done); }, [done]);
+  return <label><input type="checkbox" checked={on} onChange={(e) => { setOn(e.target.checked); onTick(e.target.checked); }} /><span>{title}</span></label>;
+}
+
+interface TaskSheetProps {
+  task: GardenTask; tasks: GardenTask[]; now: Date; friends: boolean; inside: HTMLElement | null;
+  onChange: (change: Change, glad?: boolean) => void;
+  onTouch: (area: AreaId, to: { on: boolean; why?: string; takes?: boolean }) => void;
+  onUntie: (linkId: string, ownerId: string) => void;
+  onTie: (id: string) => void;
+  onDone: () => void; onRemove: () => void; onAtom: () => void; onOpen: (id: string) => void; onClose: () => void;
+}
+export function TaskSheet({ task: t, tasks, now, friends, inside, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onOpen, onClose }: TaskSheetProps) {
+  const [step, setStep] = useState(''), [tying, setTying] = useState(false);
+  const free = AREA_IDS.filter((a) => !t.touches.some((x) => x.area === a));
+  const addStep = () => { if (!step.trim()) return; onChange({ steps: [...t.steps, newStep(step.trim())] }); setStep(''); };
+  const pickDate = (key: string) => { if (key) onChange({ day: Math.round((fromKey(key).getTime() - lifeDay(now).getTime()) / 864e5), time: t.time }); };
+  const dateValue = t.day == null ? '' : (() => { const d = lifeDay(now); d.setDate(d.getDate() + t.day); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  return (
+    <Sheet title={t.title} hideTitle inside={inside} onClose={onClose}>
+      <Words big value={t.title} label="What it’s called" onSave={(title) => { if (title) onChange({ title }); }} />
+      <p>{[sayLength(t.minutes), isStarted(t) && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</p>
+
+      <h2>When</h2>
+      {t.fixed ? <p>{sayWhen(t, now)}. It comes from your calendar, so its day changes there.</p> : <>
+        <Choice label="When" value={t.level} options={LEVELS.map((n, i) => [i as Level, n] as const)} onPick={(l) => onChange({ day: LEVEL_DAY[l], time: null })} />
+        <div className="when">
+          <p>{t.day == null ? (t.level === 3 ? 'It rests at the bottom until you want it.' : 'No exact day yet.') : t.level === 0 ? `${sayWhen(t, now)}. It floats at the top.` : `${sayWhen(t, now)}. It rises as the day gets closer.`}</p>
+          <label className="date">Pick a day<input type="date" value={dateValue} onChange={(e) => pickDate(e.target.value)} /></label>
+        </div>
+      </>}
+
+      <h2>What it does for you</h2>
+      {t.touches.map((x) => <TouchRow key={x.area} touch={x} friends={friends} onTouch={(to) => onTouch(x.area, to)} />)}
+      {t.others.length > 0 && <p>Also tied to {listOf(t.others)}.</p>}
+      {free.length > 0 && <div className="adds" role="group" aria-label="Add a part of life">{free.map((a) => <button key={a} type="button" onClick={() => onTouch(a, { on: true })}><Face area={a} friends={friends} />{AREAS[a].name}</button>)}</div>}
+
+      <h2>Steps</h2>
+      <ul className="steps">
+        {t.steps.map((s) => (
+          <li key={s.id}>
+            <Tick done={s.done} title={s.title} onTick={(done) => onChange({ steps: t.steps.map((o) => (o.id === s.id ? { ...o, done } : o)) }, done)} />
+            <button type="button" className="less" aria-label={`Take out “${s.title}”`} onClick={() => onChange({ steps: t.steps.filter((o) => o.id !== s.id) })}>Take out</button>
+          </li>
+        ))}
+      </ul>
+      <form className="newstep" onSubmit={(e) => { e.preventDefault(); addStep(); }}>
+        <input type="text" className="words" aria-label="Add a step" placeholder={t.steps.length ? 'What’s after that?' : 'What’s the first tiny thing?'} value={step} maxLength={120} autoComplete="off" onChange={(e) => setStep(e.target.value)} />
+        {step.trim() && <button type="submit">Add</button>}
+      </form>
+
+      <h2>Tied to</h2>
+      {t.ties.map((tie) => {
+        const other = tasks.find((x) => x.id === tie.id);
+        return other && <div key={tie.linkId} className="link"><button type="button" onClick={() => onOpen(tie.id)}><b>{other.title}</b><span>{tie.why}</span></button><button type="button" className="less" aria-label={`Untie “${other.title}”`} onClick={() => onUntie(tie.linkId, tie.ownerId)}>Untie</button></div>;
+      })}
+      {tying
+        ? <select aria-label="Which task?" autoFocus defaultValue="" onChange={(e) => { onTie(e.target.value); setTying(false); }} onBlur={() => setTying(false)}><option value="" disabled>Which task?</option>{tasks.filter((x) => x.id !== t.id && !t.ties.some((y) => y.id === x.id)).map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select>
+        : tasks.length > t.ties.length + 1 && <button type="button" className="plain" onClick={() => setTying(true)}>Tie it to another task</button>}
+
+      <h2>How long it takes</h2>
+      <Choice label="How long it takes" value={lengthOf(t.minutes)} options={LENGTHS} onPick={(minutes) => onChange({ minutes })} />
+      <h2>Does it matter to you?</h2>
+      <Choice label="Does it matter to you?" value={t.matters} options={[[true, 'It matters'], [false, 'Not really']]} onPick={(matters) => onChange({ matters })} />
+
+      <div className="ends"><button type="button" className="go" onClick={onDone}>Done</button><button type="button" onClick={onAtom}>See it in Atoms</button><button type="button" onClick={onRemove}>Remove</button></div>
+    </Sheet>
+  );
+}
+
+function TouchRow({ touch: x, friends, onTouch }: { touch: Touch; friends: boolean; onTouch: (to: { on: boolean; why?: string; takes?: boolean }) => void }) {
+  const name = AREAS[x.area].name;
+  if (!x.sure) return (
+    <div className="touch maybe">
+      <Face area={x.area} friends={friends} />
+      <div><b>Maybe {name}</b>{x.why && <span>{x.why}</span>}<div className="yesno"><button type="button" aria-label={`Yes, it’s for ${name}`} onClick={() => onTouch({ on: true })}>Yes</button><button type="button" aria-label={`No, it isn’t for ${name}`} onClick={() => onTouch({ on: false })}>No</button></div></div>
+    </div>
+  );
+  return (
+    <div className="touch">
+      <Face area={x.area} friends={friends} />
+      <div>
+        <b>{x.takes ? `Takes from ${name}` : name}</b>
+        <Words value={x.why} label={`What it does for ${name}`} placeholder={x.takes ? 'What does it take?' : 'What does it do there?'} onSave={(why) => onTouch({ on: true, why })} />
+        <div className="quiet"><button type="button" className="less" onClick={() => onTouch({ on: true, takes: !x.takes })}>{x.takes ? 'It helps instead' : 'It takes from this instead'}</button><button type="button" className="less" aria-label={`Take ${name} off`} onClick={() => onTouch({ on: false })}>Take off</button></div>
+      </div>
+    </div>
+  );
+}
+
+const EXAMPLE = 'Pay the water bill Friday';
+export function AddSheet({ now, look, friends, inside, onAdd, onTalk, onClose }: { now: Date; look: GardenSettings['look']; friends: boolean; inside: HTMLElement | null; onAdd: (t: NewTask) => void; onTalk: () => void; onClose: () => void }) {
+  const [text, setText] = useState(''), [picked, setPicked] = useState<AreaId[] | null>(null);
+  const read = useMemo(() => readThought(text.trim() || EXAMPLE, now), [text, now]);
+  const day = read.date ? Math.round((fromKey(read.date).getTime() - lifeDay(now).getTime()) / 864e5) : null, areas = picked ?? read.areas;
+  const touches = areas.map((area): Touch => ({ area, sure: true, why: '', takes: false }));
+  const add = () => { if (text.trim()) onAdd({ title: read.title, day, time: read.time, minutes: read.minutes, areas }); };
+  return (
+    <Sheet title="Add a task" middle autoFocus inside={inside} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <input type="text" className="big" aria-label="What is it?" placeholder={EXAMPLE} value={text} maxLength={300} autoComplete="off" autoFocus onChange={(e) => setText(e.target.value)} />
+        <div className="prev" style={text.trim() ? undefined : { opacity: 0.55 }}>
+          <Orb task={{ title: read.title, touches, steps: [] }} look={look} d={108} />
+          <div><b>{day == null ? 'No date' : sayDay(day, now)}{read.time ? ` at ${sayTime(read.time)}` : ''}</b>{read.minutes ? <><br />{sayLength(read.minutes)}</> : null}<br />{areas.length ? listOf(areas.map((a) => AREAS[a].name)) : 'Which part of life?'}</div>
+        </div>
+        {text.trim() && <div className="adds" role="group" aria-label="Parts of life">{AREA_IDS.map((a) => <button key={a} type="button" aria-pressed={areas.includes(a)} onClick={() => setPicked(areas.includes(a) ? areas.filter((x) => x !== a) : [...areas, a])}><Face area={a} friends={friends} />{AREAS[a].name}</button>)}</div>}
+        <div className="ends"><button type="submit" className="go" disabled={!text.trim()}>Add it</button><button type="button" onClick={onTalk}>Say it instead</button></div>
+      </form>
+    </Sheet>
+  );
+}
+
+/** Two questions, one task at a time. */
+export function SortSheet({ task, at, of, look, inside, onAnswer, onClose }: { task: GardenTask; at: number; of: number; look: GardenSettings['look']; inside: HTMLElement | null; onAnswer: (matters: boolean, soon: boolean) => void; onClose: () => void }) {
+  const [matters, setMatters] = useState<boolean | null>(null), first = matters == null;
+  return (
+    <Sheet title="Help me sort" hideTitle middle inside={inside} onClose={onClose}>
+      <div className="ask">
+        <Orb task={task} look={look} d={150} />
+        <h3 aria-live="polite">{first ? 'Does this one matter to you?' : 'Does it have to be soon?'}</h3>
+        <p>{at} of {of}</p>
+        <div className="ends">{first ? <><button type="button" onClick={() => setMatters(true)}>It matters</button><button type="button" onClick={() => setMatters(false)}>Not really</button></> : <><button type="button" onClick={() => onAnswer(matters, true)}>Soon</button><button type="button" onClick={() => onAnswer(matters, false)}>It can wait</button></>}</div>
+      </div>
+    </Sheet>
+  );
+}
+
+export function YoursSheet({ settings: s, onChange, canListen, helperNote, onFolds, onOldHome, inside, onClose }: { settings: GardenSettings; onChange: (next: Partial<GardenSettings>) => void; canListen: boolean; helperNote: string | null; onFolds: () => void; onOldHome: (() => void) | null; inside: HTMLElement | null; onClose: () => void }) {
+  return (
+    <Sheet title="Make it yours" inside={inside} onClose={onClose}>
+      <p>There’s no standard way to think, so nothing here is the right setting.</p>
+      <h2>Look</h2>
+      <div className="looks" role="group" aria-label="Look">
+        {LOOK_IDS.map((k) => (
+          <button key={k} type="button" aria-pressed={s.look === k} onClick={() => onChange({ look: k })}>
+            <i style={k === 'plain' ? undefined : { backgroundImage: `url(${thumbUrl(k)})` }}>{k === 'plain' && <span className="pdots">{AREA_IDS.map((a) => <u key={a} style={{ background: AREAS[a].tint[0] }} />)}</span>}</i>
+            <b>{LOOKS[k].name}</b><span>{LOOKS[k].note}</span>
+          </button>
+        ))}
+      </div>
+      <h2>Creatures</h2>
+      <Choice label="Creatures" value={s.friends} options={[[true, 'Living here'], [false, 'Not here']]} onPick={(friends) => onChange({ friends })} />
+      {s.look === 'plain' && s.friends && <p className="small">They stay out of the plain look.</p>}
+      <h2>Movement</h2>
+      <Choice label="Movement" value={s.move} options={[[0, 'Still'], [1, 'Gentle'], [2, 'Lively']]} onPick={(move) => onChange({ move })} />
+      <h2>How much at once</h2>
+      <Choice label="How much at once" value={s.crowd} options={[['few', '5 tasks'], ['some', '8 tasks'], ['all', 'What fits']]} onPick={(crowd) => onChange({ crowd })} />
+      <h2>Contrast</h2>
+      <Choice label="Contrast" value={s.contrast} options={[['normal', 'Natural'], ['strong', 'Strong']]} onPick={(contrast) => onChange({ contrast })} />
+      <h2>Light</h2>
+      <Choice label="Light" value={s.light} options={[['day', 'Day'], ['evening', 'Evening']]} onPick={(light) => onChange({ light })} />
+      <h2>Words</h2>
+      <Choice label="Size of words" value={s.text} options={[['normal', 'Regular'], ['large', 'Larger']]} onPick={(text) => onChange({ text })} />
+      <div className="space" />
+      <Choice label="Letters" value={s.letters} options={[['look', 'Match the look'], ['legible', 'Extra clear letters']]} onPick={(letters) => onChange({ letters })} />
+      <h2>Talking</h2>
+      {canSpeak() && <><Choice label="Answers when you talk" value={s.loud} options={[[false, 'Answers in words'], [true, 'Out loud too']]} onPick={(loud) => onChange({ loud })} /><div className="space" /></>}
+      {helperNote && <Choice label="Longer sentences" value={s.helper === true} options={[[false, 'Plain requests only'], [true, 'AI helper too']]} onPick={(helper) => onChange({ helper })} />}
+      <p className="small">{canListen ? 'Your browser turns speech into words, and some browsers send the sound to their maker to do it. ' : ''}Plain requests are worked out on this device.{helperNote ? ` ${helperNote.replace(/^That one needs the AI helper\. It sends/, 'The AI helper sends')}` : ''}</p>
+      <h2>The rest of Mind Manual</h2>
+      <nav className="rest" aria-label="The rest of Mind Manual"><Link to="/calendar">Calendar</Link><Link to="/reminders">Reminders</Link><Link to="/reflection">Reflect</Link><Link to="/search">Search</Link><Link to="/settings">Settings</Link></nav>
+      <div className="ends"><button type="button" onClick={onFolds}>Where each view went</button>{onOldHome && <button type="button" onClick={onOldHome}>Use the old home</button>}</div>
+    </Sheet>
+  );
+}
+
+const FOLDS: [string, string][] = [
+  ['Matrix', 'Help me sort, in Bubbles. Two questions, and the task floats or sinks. The four boxes side by side are still in the old Matrix.'],
+  ['Board', 'A task lights up once you’ve started it, and its steps are inside. Columns you named yourself are still in the old Board.'],
+  ['Pinboard', 'Drag a task sideways and it stays there. Things with no date rest on the floor. Up and down now means when.'],
+  ['List', 'Line them up, in Bubbles. The same tasks, as words.'],
+  ['Calendar', 'Day by day, in Bubbles, and the rings in Atoms. Hours and months are still in Calendar.'],
+  ['Timeline', 'Left out here, because its moods were guesswork.'],
+];
+export function FoldsSheet({ inside, onClose }: { inside: HTMLElement | null; onClose: () => void }) {
+  return <Sheet title="Where each view went" inside={inside} onClose={onClose}><dl className="fold">{FOLDS.map(([a, b]) => <React.Fragment key={a}><dt>{a}</dt><dd>{b}</dd></React.Fragment>)}</dl></Sheet>;
+}

@@ -1,0 +1,155 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * The garden home in the built app, on a computer and a phone. Tasks are made up and
+ * live in a throwaway browser. The microphone and the AI helper are stand-ins.
+ */
+const DAY = 864e5;
+const LIFE = { home: ['home-personal', 'Home & personal'], work: ['career', 'Career'], money: ['financial-wellbeing', 'Financial wellbeing'], family: ['family', 'Family'] } as const;
+type Area = keyof typeof LIFE;
+
+function task(id: string, content: string, days: number | null, touches: Partial<Record<Area, string>> = {}, steps: string[] = []) {
+  const at = new Date(), stamp = Date.now() - DAY;
+  if (at.getHours() < 4) at.setDate(at.getDate() - 1);
+  at.setHours(12, 0, 0, 0);
+  return {
+    id, type: 'Task', content, createdAt: stamp, updatedAt: stamp, x: 10, y: 20, size: 0.5, tags: [], completed: false,
+    metadata: {
+      kept: { by: 'something older' },
+      ...(steps.length && { outliner: { steps: steps.map((title, i) => ({ id: `${id}-${i}`, title, completed: false })) } }),
+      canonicalTask: {
+        schemaVersion: 1, type: 'task', completed: false, actionability: 'actionable', view: { matrix: { urgency: 1, importance: 1 } },
+        ...(days != null && { due: at.getTime() + days * DAY }),
+        domainLinks: Object.entries(touches).map(([area, reason]) => ({ id: id + area, domainId: LIFE[area as Area][0], label: LIFE[area as Area][1], userConfirmed: true, source: 'user', effect: 'supports', reason })),
+        relationships: id === 'brakes' ? [{ id: 'r', targetTaskId: 'form', kind: 'supports', userConfirmed: true, source: 'user', reason: 'You need the car that day' }] : [],
+      },
+    },
+  };
+}
+const TASKS = [
+  task('invoice', 'Send the invoice', 0, { work: 'The job is closed', money: 'You get paid' }, ['Check the hours', 'Send it']),
+  task('form', 'Sign the trip form', 1, { family: 'The trip is on' }),
+  task('brakes', 'Get the brakes fixed', 3, { family: 'The school run is safe', money: 'Less than waiting' }),
+  task('flights', 'Book summer flights', 20, { family: 'A week away' }),
+  task('garage', 'Sort the garage', null, { home: 'Room for the bikes' }),
+];
+
+async function openGarden(page: Page, tasks: unknown[] = TASKS, settings: Record<string, unknown> = { move: 0 }) {
+  await page.route((url) => !/^(localhost|127\.0\.0\.1)$/.test(url.hostname), (route) => route.abort());
+  await page.addInitScript((saved) => {
+    if (!localStorage.getItem('mind-manual.garden')) localStorage.setItem('mind-manual.garden', JSON.stringify(saved));
+    class Ear extends EventTarget {
+      onresult: (e: unknown) => void; onstart: () => void; onend: () => void;
+      start() { (window as unknown as { say: (t: string) => void }).say = (transcript) => this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal: true })] }); setTimeout(() => this.onstart?.()); }
+      stop() { setTimeout(() => this.onend?.()); }
+      abort() { this.onend?.(); }
+    }
+    Object.assign(window, { SpeechRecognition: Ear, webkitSpeechRecognition: Ear });
+  }, settings);
+  await page.goto('/');
+  await expect(page.locator('.mm-garden .next')).toBeVisible();
+  await page.evaluate((bubbles) => new Promise<void>((done, fail) => {
+    const open = indexedDB.open('BubbleUniverse');
+    open.onerror = fail;
+    open.onsuccess = () => {
+      const change = open.result.transaction(['bubbles'], 'readwrite'), store = change.objectStore('bubbles');
+      store.clear();
+      bubbles.forEach((b) => store.put(b));
+      change.oncomplete = () => { open.result.close(); done(); };
+    };
+  }), tasks);
+  await page.reload();
+  await expect(page.locator('.mm-garden .next h1')).toBeVisible();
+}
+const saved = (page: Page, id: string) => page.evaluate((key) => new Promise<ReturnType<typeof task> | undefined>((done) => {
+  const open = indexedDB.open('BubbleUniverse');
+  open.onsuccess = () => { const got = open.result.transaction(['bubbles']).objectStore('bubbles').get(key); got.onsuccess = () => { open.result.close(); done(got.result); }; };
+}), id);
+const say = (page: Page, words: string) => page.evaluate((w) => (window as unknown as { say: (t: string) => void }).say(w), words);
+const orb = (page: Page, id: string) => page.locator(`.stage .orb[data-task="${id}"]`);
+
+for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['phone', { width: 390, height: 780 }]] as const) {
+  test.describe(`garden on a ${device}`, () => {
+    test.use({ viewport });
+
+    test('opens on one thing, and nothing is rewritten by looking', async ({ page }) => {
+      await openGarden(page);
+      await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
+      await page.getByRole('button', { name: 'Atoms' }).click();
+      await expect(page.locator('.stage .orb')).toHaveCount(TASKS.length);
+      for (const t of TASKS) expect(await saved(page, t.id)).toEqual(t);
+    });
+
+    test('dragging up brings a task closer, and undo puts it back', async ({ page }) => {
+      await openGarden(page);
+      await page.getByRole('button', { name: 'Bubbles' }).click();
+      const target = orb(page, 'flights');
+      await expect(target).toBeVisible();
+      await page.waitForTimeout(900);
+      const box = (await target.boundingBox())!, today = (await page.locator('.mark').first().boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y - 40, { steps: 4 });
+      await page.mouse.move(box.x + box.width / 2, today.y + 40, { steps: 4 });
+      await page.mouse.up();
+      await expect(page.getByText('Book summer flights: Today.')).toBeVisible();
+      const moved = (await saved(page, 'flights'))!;
+      expect(moved.metadata.canonicalTask.due).toBeLessThan(Date.now() + DAY);
+      expect(moved.metadata.kept).toEqual({ by: 'something older' });
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(() => saved(page, 'flights')).toEqual(TASKS[3]);
+    });
+
+    test('talking changes real tasks, and long sentences ask before leaving the device', async ({ page }) => {
+      await openGarden(page);
+      let sent = 0;
+      await page.route(/functions\/v1\/ai-conversation/, (route) => { sent += 1; return route.abort(); });
+      await page.getByRole('button', { name: 'Talk', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Listening' })).toBeVisible();
+      await say(page, 'move the brakes to tomorrow');
+      await expect(page.getByText('Get the brakes fixed: tomorrow.')).toBeVisible();
+      await say(page, 'I finished the invoice');
+      await expect(page.getByText('Done. That helped work and money.')).toBeVisible();
+      expect((await saved(page, 'invoice'))!.completed).toBe(true);
+      await say(page, 'so the flights thing is kind of stressing me out because of the money and the dates and all of it');
+      await expect(page.getByText(/It sends what you said and your open tasks to OpenAI/)).toBeVisible();
+      await page.getByRole('button', { name: 'No, plain requests only' }).click();
+      await expect(page.getByRole('button', { name: 'Keep it as a task' })).toBeVisible();
+      expect(sent).toBe(0);
+      await say(page, "that's all");
+      await expect(page.getByRole('button', { name: 'Talk', exact: true })).toBeFocused();
+    });
+
+    test('the old home is one press away, with the same tasks, and so is the way back', async ({ page }) => {
+      await openGarden(page);
+      await page.locator('.yours').click();
+      await page.getByRole('button', { name: 'Use the old home' }).click();
+      await expect(page.locator('[data-testid=canvas-action-dock]')).toBeVisible();
+      await page.reload();
+      await expect(page.locator('[data-testid=canvas-action-dock]')).toBeVisible();
+      await page.getByRole('button', { name: 'More destinations' }).click();
+      await page.getByText('Zen garden home').click();
+      await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
+    });
+
+    for (const look of ['garden', 'tide', 'paper', 'plain']) for (const light of ['day', 'evening']) {
+      test(`meets WCAG AA in ${look}, ${light}`, async ({ page }) => {
+        await openGarden(page, TASKS, { move: 0, look, light });
+        const scan = async (where: string) => {
+          await page.waitForTimeout(700);
+          const { violations } = await new AxeBuilder({ page }).include('.mm-garden').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+          expect(violations.map((v) => `${where}: ${v.id} ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+        };
+        await scan('home');
+        await page.getByRole('button', { name: 'Atoms' }).click(); await scan('atoms');
+        await page.getByRole('button', { name: 'Bubbles' }).click(); await scan('bubbles');
+        await page.getByRole('button', { name: 'Day by day' }).click(); await scan('days');
+        await page.getByRole('button', { name: 'Line them up' }).click(); await scan('list');
+        await page.locator('.line', { hasText: 'Get the brakes fixed' }).click(); await scan('task');
+        await page.keyboard.press('Escape');
+        await page.locator('.yours').click(); await scan('settings');
+      });
+    }
+  });
+}

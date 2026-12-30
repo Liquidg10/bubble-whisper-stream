@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import type { Bubble } from '@/types/bubble';
+import { belongsInGarden, changeBubble, newBubble, readGarden, readGardenTask, touchBubble, tieBubbles, untieBubble } from '../model';
+
+const now = new Date(2026, 11, 30, 10, 0), DAY = 864e5;
+const old = (over: Partial<Bubble> = {}): Bubble => ({ id: 'a', type: 'Task', content: 'Send tax papers', createdAt: 1, updatedAt: 1, x: 100, y: 50, size: 0.5, tags: [], ...over } as Bubble);
+const due = (days: number) => ({ canonicalTask: { schemaVersion: 1, type: 'task', completed: false, due: now.getTime() + days * DAY } }) as unknown as Bubble['metadata'];
+const read = (b: Bubble) => readGardenTask(b, now);
+
+describe('tasks saved before the garden', () => {
+  it('reads the old day tags', () => { expect(read(old({ tags: [{ id: 't', name: 'today', emoji: '' }] })).level).toBe(0); expect(read(old({ tags: [{ id: 't', name: 'Week', emoji: '' }] })).level).toBe(1); });
+  it('leaves out moods, memories and finished things', () => { expect([old({ type: 'Mood' }), old({ type: 'Memory' }), old({ completed: true }), old()].map(belongsInGarden)).toEqual([false, false, false, true]); });
+  it('lets a long overdue task rest instead of piling onto today', () => { expect(read(old({ metadata: due(-3) })).level).toBe(0); expect(read(old({ metadata: due(-60) }))).toMatchObject({ level: 3, day: null }); });
+  it('keeps everything else in the bubble when one thing changes', () => {
+    const bubble = old({ type: 'Thought', content: 'Podcast intro\nsecond line stays', metadata: { custom: { keep: 'me' } } as unknown as Bubble['metadata'] });
+    const next = changeBubble(bubble, { day: 0 }, now);
+    expect(next).toMatchObject({ id: 'a', type: 'Thought', x: 100, y: 50, size: 0.5, metadata: { custom: { keep: 'me' } } });
+    expect(next.content).toBe(bubble.content);
+    expect(next.updatedAt).toBeGreaterThan(1);
+  });
+});
+
+describe('changing a task', () => {
+  const fresh = newBubble({ title: 'Fix the tap', day: 2, time: '16:00', minutes: 30, areas: ['home'], steps: ['Buy a washer', 'Swap it'] }, now);
+  it('comes back the way it was made', () => { expect(read(fresh)).toMatchObject({ title: 'Fix the tap', day: 2, time: '16:00', level: 1, minutes: 30, touches: [{ area: 'home', sure: true }], steps: [{ title: 'Buy a washer', done: false }, { title: 'Swap it' }] }); });
+  it.each([[0, 0], [6, 1], [7, 2], [null, 3]])('day %s sits at height %s', (day, level) => { expect(read(changeBubble(fresh, { day }, now))).toMatchObject({ day, level }); });
+  it('forgets the clock time with the date', () => { expect(read(changeBubble(fresh, { day: null }, now)).time).toBeNull(); });
+  it('done and not done', () => { const done = changeBubble(fresh, { done: true }, now); expect(belongsInGarden(done)).toBe(false); expect(belongsInGarden(changeBubble(done, { done: false }, now))).toBe(true); });
+  it('what matters shows in the matrix too', () => { const b = changeBubble(fresh, { matters: true, soon: true }, now); expect(read(b).matters).toBe(true); expect(b.metadata?.canonicalTask?.view?.matrix).toMatchObject({ importance: 3, urgency: 3, quadrant: 1 }); });
+});
+
+describe('parts of life', () => {
+  const plumber = old({ content: 'Call the plumber about the leak' });
+  it('a guess stays a guess until the person says so', () => {
+    expect(read(plumber).touches).toMatchObject([{ area: 'home', sure: false }]);
+    expect(read(touchBubble(plumber, 'home', { on: true, why: 'No more dripping' })).touches).toMatchObject([{ area: 'home', sure: true, why: 'No more dripping' }]);
+  });
+  it('a refused guess does not come back', () => { expect(read(touchBubble(plumber, 'home', { on: false })).touches).toEqual([]); });
+  it('can take from a part of life instead', () => { expect(read(touchBubble(plumber, 'money', { on: true, takes: true })).touches.find((t) => t.area === 'money')).toMatchObject({ takes: true, sure: true }); });
+});
+
+it('ties can be made once and undone', () => {
+  const a = newBubble({ title: 'A', day: 0 }, now), b = newBubble({ title: 'B', day: 1 }, now), tied = tieBubbles(a, b, [a, b], 'Same trip');
+  expect(tieBubbles(tied, b, [tied, b], 'again')).toBeNull();
+  const [{ ties: [tie] }] = readGarden([tied, b], now);
+  expect(readGarden([untieBubble(tied, tie.linkId), b], now)[0].ties).toEqual([]);
+});

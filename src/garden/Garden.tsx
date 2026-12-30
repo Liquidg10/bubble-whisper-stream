@@ -1,0 +1,285 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AREAS, AREA_IDS, faceUrl, LOOKS, sceneUrl, type AreaId } from './areas';
+import type { Helper } from './helper';
+import { FRIEND_ORDER, frameOf, friendSpot, layBubbles } from './layout';
+import { areasOf, changeBubble, isStarted, listOf, mainArea, newBubble, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
+import { Face, startedWordOf } from './pieces';
+import { useGardenSettings, type GardenSettings } from './settings';
+import { AddSheet, FoldsSheet, SortSheet, TaskSheet, YoursSheet } from './sheets';
+import { browserEar, type MakeEar } from './speech';
+import { loadGardenFonts } from './loadGardenFonts';
+import { doneLine, type Op, type Plan } from './talk';
+import { TalkBar } from './TalkBar';
+import { Troupe } from './troupe';
+import { useGardenTasks, type Draft } from './useGardenTasks';
+import { useTalk } from './useTalk';
+import { AtomsView, BubblesView, DaysView, FocusView, HomeView, ListView, OneAtomView, type Moved, type ViewProps } from './views';
+import './garden.css';
+
+type Screen = 'home' | 'bubbles' | 'atoms' | 'focus';
+type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
+const SORT_AT_ONCE = 5;
+const screenOf = (hash: string): Screen => (hash === '#bubbles' ? 'bubbles' : hash === '#atoms' ? 'atoms' : 'home');
+
+function useSize() {
+  const [size, setSize] = useState(() => ({ W: window.innerWidth, H: window.innerHeight }));
+  useEffect(() => {
+    let wait: ReturnType<typeof setTimeout>;
+    const fit = () => { clearTimeout(wait); wait = setTimeout(() => setSize((s) => {
+      // A phone's keyboard makes the window shorter. The garden stays put behind it.
+      const typing = document.activeElement instanceof HTMLInputElement && window.innerWidth === s.W;
+      return typing || (s.W === window.innerWidth && s.H === window.innerHeight) ? s : { W: window.innerWidth, H: window.innerHeight };
+    }), 120); };
+    window.addEventListener('resize', fit);
+    return () => { clearTimeout(wait); window.removeEventListener('resize', fit); };
+  }, []);
+  return size;
+}
+
+export interface GardenProps {
+  makeEar?: MakeEar;
+  helper?: Helper | null;
+  /** The app's own wish for less movement, on top of the garden's setting and the device's. */
+  still?: boolean;
+  onOldHome?: (() => void) | null;
+}
+
+export function Garden({ makeEar = browserEar, helper = null, still = false, onOldHome = null }: GardenProps) {
+  const { tasks, now, loading, change, undo } = useGardenTasks();
+  const [settings, setSettings] = useGardenSettings();
+  const { W, H } = useSize();
+  const [screen, setScreen] = useState<Screen>(() => screenOf(window.location.hash));
+  const [shape, setShape] = useState<'soon' | 'days' | 'list'>('soon');
+  const [focus, setFocus] = useState<AreaId | null>(null);
+  const [center, setCenter] = useState<string | null>(null);
+  const [pick, setPick] = useState<string | null>(null);
+  const [skip, setSkip] = useState(0);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [note, setNote] = useState<{ text: string; undo: boolean } | null>(null);
+  const [touched, setTouched] = useState<Map<string, number>>(() => new Map());
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const last = useRef<string | null>(null), noteTimer = useRef<ReturnType<typeof setTimeout>>(), talkButton = useRef<HTMLButtonElement>(null);
+  const [troupe] = useState(() => new Troupe());
+
+  const move = still ? 0 : settings.move, friends = settings.friends && settings.look !== 'plain';
+  const F = useMemo(() => frameOf(W, H, friends, settings.text === 'large'), [W, H, friends, settings.text]);
+  const centered = tasks.find((t) => t.id === center) ?? null;
+  const shown: Screen = screen === 'focus' && !centered ? 'home' : screen;
+  const inBox = shown !== 'atoms' && !(shown === 'bubbles' && shape === 'list' && F.small);
+  const most = settings.crowd === 'few' ? 5 : settings.crowd === 'some' ? 8 : 999;
+  const some = useMemo(() => tasks.slice(0, most), [tasks, most]);
+
+  useEffect(() => loadGardenFonts(document), []);
+
+  /* ---------- the creatures ---------- */
+  useEffect(() => { troupe.still = move === 0; }, [troupe, move]);
+  useEffect(() => (friends ? troupe.wake() : undefined), [troupe, friends]);
+  useEffect(() => {
+    if (!root || move === 0) return;
+    const lean = (x: number, y: number) => { root.style.setProperty('--px', x.toFixed(3)); root.style.setProperty('--py', y.toFixed(3)); };
+    const onMove = (e: PointerEvent) => {
+      troupe.seen(e.clientX);
+      if (e.pointerType === 'mouse') lean((e.clientX / window.innerWidth - 0.5) * -2, (e.clientY / window.innerHeight - 0.5) * -2);
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    // A phone has no pointer to lean with, so the box breathes a little by itself.
+    const alone = window.matchMedia?.('(hover: none)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now();
+    const breathe = alone ? setInterval(() => { if (document.hidden) return; const t = performance.now() - t0; lean(Math.sin(t / 5200) * 0.56 * move, Math.cos(t / 7100) * 0.5); }, 60) : undefined;
+    return () => { window.removeEventListener('pointermove', onMove); clearInterval(breathe); lean(0, 0); };
+  }, [root, move, troupe]);
+
+  /* ---------- moving around ---------- */
+  const go = useCallback((to: Screen) => {
+    setScreen(to); setOpen(null);
+    if (to !== 'atoms' && to !== 'focus') setCenter(null);
+    if (to !== 'focus') window.history.replaceState(window.history.state, '', to === 'home' ? window.location.pathname + window.location.search : `#${to}`);
+  }, []);
+  useEffect(() => { const on = () => go(screenOf(window.location.hash)); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, [go]);
+  useEffect(() => () => clearTimeout(noteTimer.current), []);
+  const say = useCallback((text: string, canUndo = false) => {
+    clearTimeout(noteTimer.current);
+    setNote({ text, undo: canUndo });
+    noteTimer.current = setTimeout(() => setNote(null), canUndo ? 7000 : 3800);
+  }, []);
+  const ripple = useCallback((ids: Iterable<string>) => { const n = Date.now(); setTouched(new Map([...ids].map((id) => [id, n]))); }, []);
+
+  /* ---------- changing tasks ---------- */
+  /** Every change by hand goes through here: saved first, then said, with a way back. */
+  const save = useCallback(async (edit: (d: Draft) => void, words: string | null, then?: () => void) => {
+    if (await change(edit)) { then?.(); if (words) say(words, true); } else say('That didn’t save. Nothing changed, so try it again.');
+  }, [change, say]);
+  const putBack = useCallback(async () => (await undo()) ? 'Put back.' : 'There’s nothing to put back.', [undo]);
+  const edit = (id: string, how: Change, words: string | null = null, then?: () => void) => save((d) => { const b = d.get(id); if (b) d.put(changeBubble(b, how, new Date())); }, words, then);
+  const finish = (t: GardenTask) => edit(t.id, { done: true }, doneLine(t), () => { setOpen(null); setCenter(null); setPick(null); if (screen === 'focus') setScreen('home'); troupe.cheer(areasOf(t)); });
+  const remove = (t: GardenTask) => save((d) => d.drop(t.id), `${t.title} is gone.`, () => { setOpen(null); setCenter(null); });
+  const moveTo = (t: GardenTask, to: Moved) => {
+    if (to.day !== undefined && t.fixed) { say(`${t.title} comes from your calendar, so its day changes there.`); return edit(t.id, { x: to.x }); }
+    const words = to.day === undefined ? null : `${t.title}: ${to.day == null ? 'no date' : sayDay(to.day, now)}.`;
+    return edit(t.id, { x: to.x, ...(to.day !== undefined && { day: to.day, time: t.time }) }, words, () => { if (to.day != null && (t.day ?? 99) > to.day && to.day < 1) troupe.cheer(areasOf(t).slice(0, 1)); });
+  };
+  const add = (t: NewTask) => { const b = newBubble(t, new Date()); return save((d) => d.put(b), `Added. ${t.day == null ? 'No date, so it rests at the bottom.' : `${sayDay(t.day, now)}.`}`, () => { go('bubbles'); setShape('soon'); ripple([b.id]); troupe.cheer(t.areas ?? []); }); };
+  const beginSort = () => {
+    const ids = tasks.filter((t) => t.unsorted).slice(0, SORT_AT_ONCE).map((t) => t.id);
+    if (ids.length) setOpen({ kind: 'sort', ids, at: 0 }); else { setOpen(null); say('Everything already has its place.'); }
+  };
+  const sortOne = (id: string, matters: boolean, soon: boolean) => {
+    const at = open?.kind === 'sort' ? open.at + 1 : 0, ids = open?.kind === 'sort' ? open.ids : [];
+    return edit(id, { matters, soon, day: matters ? (soon ? 1 : 5) : soon ? 3 : null, time: null }, null, () => {
+      if (at < ids.length) return setOpen({ kind: 'sort', ids, at });
+      setOpen(null); troupe.cheer(['home', 'body', 'family']);
+      const more = tasks.filter((t) => t.unsorted && !ids.includes(t.id)).length;
+      say(more ? `Sorted. ${more} more whenever you like.` : 'Sorted. Everything is at the height you gave it.', true);
+    });
+  };
+
+  /* ---------- talking ---------- */
+  const sceneRef = useRef({ tasks, now, center });
+  sceneRef.current = { tasks, now, center: shown === 'atoms' || shown === 'focus' ? center : null };
+  const looking = shown === 'bubbles' ? { soon: 'bubbles', days: 'day by day', list: 'the list' }[shape] : shown;
+  const scene = useCallback(() => ({ ...sceneRef.current, now: new Date(), last: last.current, looking }), [looking]);
+
+  /** Carries out what someone said, all at once, so one undo takes all of it back. */
+  const carry = async (plan: Plan): Promise<{ say: string; undo: boolean } | null> => {
+    if (plan.end) { closeTalk(); return null; }
+    if (plan.ops.some((o) => o.op === 'sort')) { closeTalk(); beginSort(); return null; }
+    if (plan.ops.some((o) => o.op === 'undo')) return { say: await putBack(), undo: false };
+    const by = new Map(sceneRef.current.tasks.map((t) => [t.id, t])), at = new Date(), hit = new Set<string>(), glad = new Set<AreaId>();
+    let changes = 0, moved = false, untied = false;
+    const work: ((d: Draft) => void)[] = [], then: (() => void)[] = [];
+    const alter = (id: string, how: Change) => { changes++; work.push((d) => { const b = d.get(id); if (b) d.put(changeBubble(b, how, at)); }); };
+    const leave = (id: string) => then.push(() => { if (sceneRef.current.center === id) { setCenter(null); setScreen((s) => (s === 'focus' ? 'home' : s)); } setPick((p) => (p === id ? null : p)); });
+    const gone = new Set<string>();
+    const carryOne = (o: Op) => {
+      const t = 'id' in o ? by.get(o.id) : undefined;
+      if ('id' in o && !t) return;
+      switch (o.op) {
+        case 'add': {
+          const said = o.touches === undefined, b = newBubble({ title: o.title, day: o.day, time: o.time ?? null, minutes: o.minutes, steps: o.steps, ...(said ? {} : { maybe: Object.fromEntries(o.areas.map((a) => [a, o.touches[a] ?? ''])) }) }, at);
+          changes++; moved = true; hit.add(b.id); o.areas.slice(0, 1).forEach((a) => then.push(() => troupe.wave(a)));
+          work.push((d) => { d.put(b); for (const tie of o.ties ?? []) { const to = d.get(tie.id), from = d.get(b.id), tied = to && from && tieBubbles(from, to, d.all(), tie.why); if (tied) d.put(tied); } });
+          break;
+        }
+        case 'move': alter(o.id, { day: o.day, time: o.time ?? (o.day == null ? null : t.time) }); hit.add(o.id); moved = true; break;
+        case 'done': alter(o.id, { done: true }); areasOf(t).forEach((a) => glad.add(a)); gone.add(o.id); leave(o.id); break;
+        case 'remove': changes++; work.push((d) => d.drop(o.id)); gone.add(o.id); leave(o.id); break;
+        case 'steps': { const n = Math.min(t.steps.length, o.done); if (n > stepsDone(t)) areasOf(t).slice(0, 1).forEach((a) => glad.add(a)); alter(o.id, { steps: t.steps.map((s, i) => ({ ...s, done: i < n })) }); hit.add(o.id); break; }
+        case 'matters': alter(o.id, { matters: o.yes }); hit.add(o.id); moved = true; break;
+        case 'change': {
+          if (o.title || o.minutes) alter(o.id, { title: o.title, minutes: o.minutes });
+          if (o.areas) { changes++; work.push((d) => { for (const a of AREA_IDS) { const b = d.get(o.id), has = t.touches.some((x) => x.area === a && x.sure), want = o.areas.includes(a); if (b && want !== has) d.put(touchBubble(b, a, { on: want })); } }); }
+          hit.add(o.id); break;
+        }
+        case 'tie': work.push((d) => { const a = d.get(o.id), b = d.get(o.to), tied = a && b && tieBubbles(a, b, d.all(), o.why); if (tied) { d.put(tied); changes++; } else untied = true; }); changes++; hit.add(o.id); hit.add(o.to); break;
+        case 'start': hit.add(o.id); then.push(() => { setCenter(o.id); setScreen('focus'); }); break;
+        case 'atom': hit.add(o.id); then.push(() => { setFocus(null); setCenter(o.id); setScreen('atoms'); }); break;
+        case 'home': hit.add(o.id); then.push(() => { setPick(o.id); go('home'); }); break;
+        case 'open': last.current = o.id; then.push(() => setOpen({ kind: 'task', id: o.id })); break;
+        case 'show': o.ids?.forEach((i) => hit.add(i)); then.push(() => { go(o.view === 'list' || o.view === 'days' ? 'bubbles' : o.view); if (o.view !== 'home' && o.view !== 'atoms') setShape(o.view === 'bubbles' ? 'soon' : o.view); if (o.view === 'atoms') setFocus(o.area ?? null); }); break;
+        case 'set': then.push(() => setSettings({ [o.key]: o.value } as Partial<GardenSettings>)); break;
+      }
+    };
+    plan.ops.forEach(carryOne);
+    if (work.length && !(await change((d) => work.forEach((w) => w(d))))) return { say: 'That didn’t save, so nothing changed. Try it again.', undo: false };
+    const shows = plan.ops.some((o) => ['start', 'atom', 'home', 'show', 'open'].includes(o.op));
+    if (moved && !shows && shown !== 'atoms') { go('bubbles'); if (shape === 'days' && plan.ops.some((o) => (o.op === 'add' || o.op === 'move') && (o.day ?? 99) > 6)) setShape('soon'); }
+    if (!plan.ops.some((o) => o.op === 'open')) setOpen(null);
+    then.forEach((run) => run());
+    const kept = [...hit].filter((id) => !gone.has(id));
+    if (kept.length) { last.current = kept.at(-1); ripple(kept); }
+    if (glad.size) troupe.cheer([...glad]); else if (changes) troupe.wave(mainArea(by.get(kept[0]) ?? ({ touches: [] } as GardenTask)));
+    return { say: untied && changes <= 1 ? 'Those two can’t be tied together.' : plan.say || (changes ? 'Done.' : 'Here you go.'), undo: changes > 0 };
+  };
+  const talk = useTalk({ makeEar, helper, allowed: settings.helper, loud: settings.loud, scene, carry, onAllow: (yes) => setSettings({ helper: yes }) });
+  const talking = talk.state.open;
+  const closeTalk = () => { talk.close(); requestAnimationFrame(() => talkButton.current?.focus({ preventScroll: true })); };
+  const startTalk = () => { setOpen(null); setNote(null); talk.start(); };
+  useEffect(() => { troupe.thinking = talk.state.busy; troupe.listening = talking; if (!talk.state.busy) AREA_IDS.forEach((a) => troupe.pose(a, 'idle')); }, [troupe, talk.state.busy, talking]);
+  const tries = useMemo(() => {
+    const later = tasks.find((t) => !t.fixed && t.matters && t.level === 1) ?? tasks.find((t) => !t.fixed && t.level === 1), today = tasks.find((t) => t.level === 0);
+    return tasks.length ? ['What’s next?', later && `Move “${later.title}” to next Monday`, today && `Mark “${today.title}” as done`].filter((x): x is string => !!x && x.length < 64) : ['Remind me to call the dentist tomorrow', 'I need to pay the water bill Friday'];
+  }, [tasks]);
+
+  // Esc walks back one step at a time. Sheets handle their own.
+  const back = useRef(() => {});
+  back.current = () => { if (open) return; if (talking) closeTalk(); else if (shown === 'focus') go('home'); else if (center) setCenter(null); };
+  useEffect(() => { const on = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) back.current(); }; window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on); }, []);
+
+  const view: ViewProps = { tasks: some, now, F, look: settings.look, friends, touched, onOpen: (id) => { last.current = id; setOpen({ kind: 'task', id }); } };
+  const openTask = open?.kind === 'task' ? tasks.find((t) => t.id === open.id) : null, sorting = open?.kind === 'sort' ? tasks.find((t) => t.id === open.ids[open.at]) : null;
+  const hidden = shown === 'bubbles' && shape === 'soon' ? tasks.length - Math.min(some.length, some.length ? layBubbles(some, F).spots.length : 0) : shown === 'bubbles' && shape === 'days' ? tasks.filter((t) => t.day == null || t.day > 6).length : 0;
+  const friendsUp = friends && inBox && !(shown === 'bubbles' && shape === 'list');
+  const gap = friendsUp ? Math.round(F.friend * 1.14) + 14 : F.small && shown === 'atoms' && centered ? Math.round(H * 0.4) : 0;
+  const down = shown === 'atoms', scenery = settings.look === 'plain' ? null : (layer: 'A' | 'B' | 'C' | 'X') => ({ backgroundImage: `url(${sceneUrl(settings.look, F.portrait, down, layer)})` });
+  const greet = (a: AreaId) => {
+    troupe.wave(a);
+    const its = tasks.filter((t) => areasOf(t).includes(a));
+    say(its.length ? `${AREAS[a].name}: ${its.length} ${its.length === 1 ? 'thing' : 'things'}. Next is ${its[0].title}.` : `${AREAS[a].name}: nothing right now.`);
+  };
+
+  return (
+    <div ref={setRoot} className={`mm-garden ${talking ? 'talking' : ''} ${talking && !talk.state.live && !talk.state.said && !talk.state.busy ? 'hinting' : ''}`} data-look={settings.look} data-light={settings.light} data-move={move} data-contrast={settings.contrast} data-text={settings.text} data-letters={settings.letters} data-screen={shown}>
+      <div className="box" aria-hidden="true">
+        {scenery && (down ? <div className="layer flatlayer" style={scenery('X')} /> : <><div className="layer lA" style={scenery('A')} /><div className="layer lB" style={scenery('B')} /></>)}
+      </div>
+      {friends && inBox && (
+        <div className="friends">
+          {FRIEND_ORDER.map((a, i) => <button key={a} type="button" className="friend" tabIndex={-1} aria-hidden="true" style={friendSpot(i, F)} onClick={() => greet(a)}><img alt="" src={faceUrl(a)} ref={(img) => troupe.hold(a, img)} style={{ '--t': `${3.4 + a.length * 0.3}s` } as React.CSSProperties} /></button>)}
+        </div>
+      )}
+      <div className="box front" aria-hidden="true">{scenery && !down && <div className="layer lC" style={scenery('C')} />}<div className="dusk" /></div>
+
+      <header className="top">
+        <button type="button" className="name" onClick={() => go('home')} aria-current={shown === 'home' ? 'page' : undefined}><span className="wide">Mind Manual</span><span className="slim">Home</span></button>
+        <nav aria-label="Views">
+          <button type="button" aria-current={shown === 'bubbles' ? 'page' : undefined} onClick={() => go('bubbles')}>Bubbles</button>
+          <button type="button" aria-current={shown === 'atoms' ? 'page' : undefined} onClick={() => { setCenter(null); go('atoms'); }}>Atoms</button>
+        </nav>
+        <button type="button" className="yours" onClick={() => setOpen({ kind: 'yours' })}><span className="wide">Make it yours</span><span className="slim">Yours</span></button>
+      </header>
+
+      {shown === 'bubbles' && tasks.length > 0 && (
+        <div className="tools">
+          <button type="button" aria-pressed={shape === 'list'} onClick={() => setShape(shape === 'list' ? 'soon' : 'list')}>Line them up</button>
+          {shape !== 'list' && <button type="button" aria-pressed={shape === 'days'} onClick={() => setShape(shape === 'days' ? 'soon' : 'days')}>Day by day</button>}
+          {tasks.some((t) => t.unsorted) && <button type="button" onClick={beginSort}>Help me sort</button>}
+          <p className="long">{shape === 'list' ? 'The same tasks, as words' : shape === 'days' ? 'Drag a task to another day' : `Higher is sooner. Bigger takes longer.${tasks.some(isStarted) ? ` ${startedWordOf(LOOKS[settings.look].started)}` : ''}`}</p>
+        </div>
+      )}
+      {shown === 'atoms' && (
+        <div className="tools">
+          {centered ? <><button type="button" onClick={() => setCenter(null)}>Back to {focus ? AREAS[focus].name : 'everything'}</button><button type="button" onClick={() => view.onOpen(centered.id)}>Open this task</button></>
+            : <><button type="button" aria-pressed={!focus} onClick={() => setFocus(null)}>Everything</button>{AREA_IDS.map((a) => <button key={a} type="button" aria-pressed={focus === a} onClick={() => setFocus(focus === a ? null : a)}>{friends && <Face area={a} friends />}{AREAS[a].name}</button>)}</>}
+        </div>
+      )}
+
+      <main className="stage" aria-label={{ home: 'One thing to do', bubbles: 'Bubbles', atoms: 'Atoms', focus: 'One step at a time' }[shown]}>
+        {loading && !tasks.length ? <p className="sr-only" role="status">Opening your tasks</p>
+          : shown === 'home' ? <HomeView {...view} tasks={tasks} pick={pick} skip={skip} onStart={(id) => { setCenter(id); setScreen('focus'); }} onElse={() => { setPick(null); setSkip((n) => n + 1); }} onLook={() => go('bubbles')} onAdd={() => setOpen({ kind: 'add' })} onTalk={startTalk} />
+          : shown === 'focus' ? <FocusView task={centered} F={F} look={settings.look} onStep={(id) => void edit(centered.id, { steps: centered.steps.map((s) => (s.id === id ? { ...s, done: true } : s)) }, null, () => troupe.cheer(areasOf(centered).slice(0, 1)))} onDone={() => void finish(centered)} onStop={() => go('home')} />
+          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={tasks} task={centered} onCenter={setCenter} /> : <AtomsView {...view} tasks={tasks} focus={focus} onFocus={setFocus} onOpen={(id) => { last.current = id; setCenter(id); }} />)
+          : !tasks.length ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
+          : shape === 'list' ? <ListView {...view} tasks={tasks} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
+      </main>
+
+      <div className="foot">
+        <div role="status" aria-live="polite" className="saywrap">
+          {!talking && (note ? <p className="say">{note.text}{note.undo ? <button type="button" onClick={() => void putBack().then((t) => say(t))}>Undo</button> : <i />}</p>
+            : hidden > 0 && <p className="say quiet">{shape === 'days' ? `${hidden} more with a later day or none` : `${hidden} more. Line them up to see everything`}<i /></p>)}
+        </div>
+        {talking ? <TalkBar talk={{ ...talk, close: closeTalk }} tries={tries} gap={gap} aside={!F.small && shown === 'atoms'} onUndo={() => void putBack().then((t) => talk.answer(t))} />
+          : <div className="acts"><button ref={talkButton} type="button" className="go" onClick={startTalk}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" /></svg>Talk</button><button type="button" onClick={() => setOpen({ kind: 'add' })}>Add a task</button></div>}
+      </div>
+
+      {openTask && <TaskSheet key={openTask.id} task={openTask} tasks={tasks} now={now} friends={friends} inside={root} onClose={() => setOpen(null)}
+        onChange={(how, happy) => void edit(openTask.id, how, null, () => { if (happy) troupe.cheer(areasOf(openTask).slice(0, 1)); })}
+        onTouch={(a, to) => void save((d) => { const b = d.get(openTask.id); if (b) d.put(touchBubble(b, a, to)); }, null)}
+        onUntie={(link, owner) => void save((d) => { const b = d.get(owner); if (b) d.put(untieBubble(b, link)); }, null)}
+        onTie={(id) => void save((d) => { const a = d.get(openTask.id), b = d.get(id), tied = a && b && tieBubbles(a, b, d.all(), ''); if (tied) d.put(tied); else say('Those two can’t be tied together.'); }, null)}
+        onDone={() => void finish(openTask)} onRemove={() => void remove(openTask)} onAtom={() => { setCenter(openTask.id); setFocus(null); go('atoms'); }} onOpen={(id) => setOpen({ kind: 'task', id })} />}
+      {open?.kind === 'add' && <AddSheet now={now} look={settings.look} friends={friends} inside={root} onAdd={(t) => { setOpen(null); void add(t); }} onTalk={startTalk} onClose={() => setOpen(null)} />}
+      {sorting && open?.kind === 'sort' && <SortSheet key={sorting.id} task={sorting} at={open.at + 1} of={open.ids.length} look={settings.look} inside={root} onAnswer={(m, s) => void sortOne(sorting.id, m, s)} onClose={() => setOpen(null)} />}
+      {open?.kind === 'yours' && <YoursSheet settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
+      {open?.kind === 'folds' && <FoldsSheet inside={root} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}

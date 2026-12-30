@@ -1,0 +1,74 @@
+import React from 'react';
+import { AREAS, faceUrl, orbUrl, type AreaId, type LookId } from './areas';
+import { isStarted, mainArea, sayLength, sayWhen, type GardenTask } from './model';
+
+const GRAY = ['#dcd9d0', '#6f6a60'] as const;
+
+/** Long names get smaller letters, and very long ones end early. The whole name is one press away. */
+const short = (title: string, d: number) => { const most = d < 90 ? 30 : d < 120 ? 38 : 48; return title.length > most ? `${title.slice(0, most - 2).replace(/\s+\S*$/, '')}…` : title; };
+const letters = (title: string, d: number) => {
+  const longest = Math.min(13, Math.max(...title.split(/\s+/).map((w) => w.length))), fit = Math.max(13, Math.min(19, d * 0.135)) * (title.length > 34 ? 0.82 : title.length > 24 ? 0.9 : 1);
+  return Math.max(11, Math.min(fit, d * 0.8 / (longest * 0.62)));
+};
+
+interface OrbProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'title'> {
+  task: Pick<GardenTask, 'title' | 'touches' | 'steps'>;
+  look: LookId;
+  d: number;
+  /** Where its middle goes. Leave out to let it sit in the page. */
+  at?: { x: number; y: number };
+  lit?: boolean;
+  touched?: number;
+  extra?: React.ReactNode;
+}
+
+/** One task, as a paper lantern, sea glass, a felt ball or a plain circle. */
+export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, d, at, lit, touched, extra, className = '', children, style, ...rest }, ref) => {
+  const area = mainArea(task as GardenTask), started = lit ?? isStarted(task as GardenTask), src = orbUrl(look, area, started);
+  const [pale, deep] = area ? AREAS[area].tint : GRAY, Tag = (rest.onClick ? 'button' : 'div') as 'button';
+  return (
+    <Tag
+      ref={ref} {...(rest.onClick && { type: 'button' })} {...rest}
+      className={`orb ${started ? 'lit' : ''} ${src ? '' : 'flat'} ${area ? '' : 'plainorb'} ${at ? '' : 'inpage'} ${touched ? 'touched' : ''} ${className}`}
+      style={{
+        '--d': `${d}px`, '--f': `${letters(short(task.title, d), d).toFixed(1)}px`, '--t': `${6 + (task.title.length % 5)}s`, '--c': pale, '--ci': deep,
+        ...(at && { '--x': `${at.x.toFixed(1)}px`, '--y': `${at.y.toFixed(1)}px` }), ...style,
+      } as React.CSSProperties}
+    >
+      <i key={touched ?? 0} style={src ? { backgroundImage: `url(${src})` } : undefined} />
+      {extra}
+      <b>{children ?? short(task.title, d)}</b>
+    </Tag>
+  );
+});
+Orb.displayName = 'Orb';
+
+/** How a task is read out by a screen reader. */
+export const orbLabel = (t: GardenTask, now: Date) => [t.title, sayWhen(t, now), sayLength(t.minutes), isStarted(t) && 'started'].filter(Boolean).join(', ');
+
+/** The creature for a part of life, or a dot of its color where the creatures are not wanted. */
+export function Face({ area, friends, className }: { area: AreaId; friends: boolean; className?: string }) {
+  return friends ? <img alt="" className={className} src={faceUrl(area)} /> : <u className={className} style={{ background: AREAS[area].tint[1] }} />;
+}
+
+/** A row of choices where one is on. */
+export function Choice<T extends string | number | boolean>({ label, value, options, onPick }: { label: string; value: T | null; options: readonly (readonly [T, string])[]; onPick: (v: T) => void }) {
+  const at = options.findIndex(([v]) => v === value);
+  const step = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!by) return;
+    e.preventDefault();
+    const i = (Math.max(at, 0) + by + options.length) % options.length;
+    onPick(options[i][0]);
+    (e.currentTarget.children[i] as HTMLElement).focus();
+  };
+  return (
+    <div className="seg" role="radiogroup" aria-label={label} onKeyDown={step}>
+      {options.map(([v, name], i) => (
+        <button key={String(v)} type="button" role="radio" aria-checked={i === at} tabIndex={i === Math.max(at, 0) ? 0 : -1} onClick={() => onPick(v)}>{name}</button>
+      ))}
+    </div>
+  );
+}
+
+export const startedWordOf = (word: string) => `${word} means started.`;

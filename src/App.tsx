@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { useBubbleStore } from '@/stores/bubbleStore';
-import { AppShell } from '@/components/AppShell';
+import { HomeGate } from '@/garden/HomeGate';
 import { ThemeProvider } from '@/themes/provider';
 import { AccessibilityProvider } from '@/components/AccessibilityProvider';
 import { FeatureFlagsProvider } from '@/components/FeatureFlags';
@@ -151,7 +151,7 @@ const App = () => {
                 <Sonner />
                 <BrowserRouter>
                   <Routes>
-                    <Route path="/" element={<AppShell />}>
+                    <Route path="/" element={<HomeGate />}>
                       <Route index element={<Index />} />
                       <Route path="list" element={<ListView />} />
                       <Route path="kanban" element={<KanbanView />} />
