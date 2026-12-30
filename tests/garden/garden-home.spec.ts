@@ -133,6 +133,67 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
     });
 
+    test('a pin holds a task at the top, says why, and can be undone after a reload', async ({ page }) => {
+      await openGarden(page);
+      await page.getByRole('button', { name: 'Bubbles' }).click();
+      await orb(page, 'flights').click();
+      await page.getByRole('button', { name: 'Pin it to the top' }).click();
+      await expect(page.getByText(/^You pinned it to the top/)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(orb(page, 'flights').locator('.pin')).toBeVisible();
+      await page.reload();
+      await expect(page.getByText('Last change: Pinned “Book summer flights”.')).toBeVisible();
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(() => saved(page, 'flights')).toEqual(TASKS[3]);
+    });
+
+    test('words that fit two days ask which one, typed or spoken', async ({ page }) => {
+      await openGarden(page);
+      const today = new Date();
+      if (today.getHours() < 4) today.setDate(today.getDate() - 1);
+      const name = today.toLocaleDateString('en-US', { weekday: 'long' });
+      await page.getByRole('button', { name: 'Add a task' }).click();
+      await page.getByRole('textbox', { name: 'What is it?' }).fill(`Call the bank ${name}`);
+      const which = page.getByRole('group', { name: `Which ${name}?` });
+      await expect(which.getByRole('button')).toHaveCount(2);
+      await which.getByRole('button').nth(1).click();
+      await expect(page.getByRole('textbox', { name: 'What is it?' })).toBeHidden();
+      await page.getByRole('button', { name: 'Talk', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Listening' })).toBeVisible();
+      await say(page, `move the garage to ${name}`);
+      await expect(page.getByText(`Which ${name}?`)).toBeVisible();
+      expect(await saved(page, 'garage')).toEqual(TASKS[4]);
+      await say(page, 'the first one');
+      await expect(page.getByText('Sort the garage: today.')).toBeVisible();
+    });
+
+    test('coming back after a few days gets one suggestion and no scolding', async ({ page }) => {
+      await openGarden(page, [task('books', 'Return the books', -3), ...TASKS]);
+      await page.evaluate(() => { const d = new Date(Date.now() - 4 * 864e5); localStorage.setItem('mind-manual.garden.seen', `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`); });
+      await page.reload();
+      await expect(page.getByText('Good to see you. Here’s one place to start.')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
+      await expect(page.locator('.mm-garden')).not.toContainText(/overdue|\blate\b|missed/i);
+      await page.getByRole('button', { name: 'Let them go' }).click();
+      await expect.poll(async () => (await saved(page, 'books'))!.metadata.canonicalTask.due).toBeUndefined();
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(async () => (await saved(page, 'books'))!.metadata.canonicalTask.due).toBeTruthy();
+    });
+
+    test('a task checked off on the board is done in the garden, and can come back', async ({ page }) => {
+      await openGarden(page);
+      await page.goto('/kanban');
+      const welcome = page.getByRole('dialog', { name: 'Welcome' });
+      await welcome.waitFor({ timeout: 4000 }).then(() => welcome.getByRole('button', { name: 'Close', exact: true }).click(), () => undefined);
+      await page.getByRole('button', { name: /Task: Sign the trip form/ }).getByRole('checkbox').click();
+      await expect.poll(async () => (await saved(page, 'form'))!.completed).toBe(true);
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Bubbles' }).click();
+      await page.getByRole('button', { name: 'Line them up' }).click();
+      await page.getByRole('button', { name: 'Bring back “Sign the trip form”' }).click();
+      await expect.poll(async () => (await saved(page, 'form'))!.completed).toBe(false);
+    });
+
     for (const look of ['garden', 'tide', 'paper', 'plain']) for (const light of ['day', 'evening']) {
       test(`meets WCAG AA in ${look}, ${light}`, async ({ page }) => {
         await openGarden(page, TASKS, { move: 0, look, light });

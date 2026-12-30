@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newBubble, readGarden, tieBubbles, type NewTask } from '../model';
-import { addedHere, checkAnswer, helperPrompt, understandHere, type Scene } from '../talk';
+import { addedHere, checkAnswer, helperPrompt, pickDay, understandHere, type Scene } from '../talk';
 import { lifeDay } from '../thinking';
 
 const now = new Date(2026, 11, 30, 10, 0); // Wednesday
@@ -28,6 +28,7 @@ const CASES: Case[] = [
   ["the pitch really matters",'matters','deck'],["delete the gym",'remove','gym'],["undo",'undo'],["Undo that.",'undo'],["help me sort",'sort'],["that's all",'END'],["Okay, thanks",'END'],
   // these must NOT be taken as a plain request
   ["I need to call the plumber tomorrow",null],["buy milk",null],["show up early to the meeting",null],["I did a lot today and I'm tired",null],["get tickets for the show on Friday",null],["put up the shelf on Friday",null],["finish the taxes",null],["start running",null],["I had a dentist who was mean",null],["do the laundry on Friday",null],["change the oil on Friday",null],
+  ['pin the brakes', 'pin', 'brakes'], ['keep the gym at the top', 'pin', 'gym'], ['unpin the brakes', 'pin', 'brakes'], ['why is the brakes at the top', 'show'], ['what did I finish this week', 'show'],
   ['Move “Get the brakes fixed” to next Monday', 'move', 'brakes'], ['Mark “Send the invoice” as done', 'done', 'invoice'],
 ];
 
@@ -43,6 +44,24 @@ describe('plain requests, worked out on the device', () => {
     expect(addedHere('remind me to call mom Sunday for 20 minutes', now)?.ops).toMatchObject([{ op: 'add', title: 'Call mom', minutes: 20 }]);
     expect(addedHere('I need to call the plumber tomorrow and I need to buy stamps', now)?.ops).toHaveLength(2);
     expect(addedHere('so tired today', now)).toBeNull();
+  });
+});
+
+describe('asking which day', () => {
+  const friday = new Date(2027, 0, 1, 10, 0), c = { ...scene, now: friday };
+  it('changes nothing until a day is picked', () => {
+    const plan = understandHere('move the gym to friday', c);
+    expect(plan?.ops).toEqual([]);
+    expect(plan?.which).toMatchObject({ ask: 'Which Friday?', days: [{ name: 'Today, Jan 1', day: 0 }, { name: 'Friday, Jan 8', day: 7 }] });
+    expect(plan.which.pick(7).ops).toEqual([{ op: 'move', id: 'gym', day: 7 }]);
+  });
+  it.each([['the first one', 0], ['today', 0], ['January 8', 7], ['the 8th', 7], ['the week after', 7], ['what is next', null]])('"%s"', (said, day) => { expect(pickDay(said, understandHere('move the gym to friday', c).which, friday)).toBe(day); });
+  it('asks about only the unclear one in a list', () => {
+    const plan = addedHere('Finish the print draft tomorrow at three; call the bank friday; and do something creative', friday);
+    expect(plan?.which?.ask).toBe('Call the bank: which Friday?');
+    const done = plan.which.pick(7);
+    expect(done.ops).toMatchObject([{ title: 'Finish the print draft', day: 1, time: '15:00' }, { title: 'Call the bank', day: 7 }, { title: 'Do something creative', day: null }]);
+    expect(done.say).toBe('Added three things. Finish the print draft, tomorrow at 3 PM. Call the bank, Fri, Jan 8. Do something creative.');
   });
 });
 

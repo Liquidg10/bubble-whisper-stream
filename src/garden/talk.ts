@@ -6,7 +6,7 @@
  * really there before anything moves.
  */
 import { AREAS, AREA_IDS, isArea, type AreaId, type LookId } from './areas';
-import { areasOf, listOf, nextStep, sayDay, stepsDone, type GardenTask } from './model';
+import { areasOf, daysFrom, listOf, nextStep, sayDay, sayExactDay, stepsDone, whyHere, type GardenTask } from './model';
 import { fromKey, lifeDay, readThought, sayTime, splitDump } from './thinking';
 
 export type View = 'home' | 'bubbles' | 'atoms' | 'list' | 'days';
@@ -15,7 +15,7 @@ export type Op =
   | { op: 'move'; id: string; day: number | null; time?: string }
   | { op: 'done' | 'start' | 'remove' | 'atom' | 'home' | 'open'; id: string }
   | { op: 'steps'; id: string; done: number }
-  | { op: 'matters'; id: string; yes: boolean }
+  | { op: 'matters' | 'pin'; id: string; yes: boolean }
   | { op: 'change'; id: string; title?: string; minutes?: number; areas?: AreaId[] }
   | { op: 'tie'; id: string; to: string; why: string }
   | { op: 'show'; view: View; area?: AreaId; ids?: string[] }
@@ -24,7 +24,11 @@ export type Op =
   | { op: 'set'; key: 'friends'; value: boolean }
   | { op: 'set'; key: 'move'; value: 0 | 1 | 2 }
   | { op: 'undo' } | { op: 'sort' };
-export interface Plan { say: string; ops: Op[]; end?: boolean }
+export interface Plan {
+  say: string; ops: Op[]; end?: boolean;
+  /** The words fit more than one day. Nothing changes until one is picked. */
+  which?: { ask: string; days: { name: string; day: number }[]; pick: (day: number) => Plan };
+}
 export interface Scene {
   /** Open tasks, soonest first. */
   tasks: GardenTask[];
@@ -70,7 +74,18 @@ const areaNames = (t: GardenTask, sureOnly = false) => t.touches.filter((x) => x
 
 /** What to say when a task is finished. Only parts of life the person confirmed are named. */
 export const doneLine = (t: GardenTask) => areaNames(t, true).length ? `Done. That helped ${listOf(areaNames(t, true))}.` : 'Done.';
-const daysAhead = (date: string, now: Date) => Math.round((fromKey(date).getTime() - lifeDay(now).getTime()) / 864e5);
+const daysAhead = (date: string, now: Date) => daysFrom(fromKey(date), lifeDay(now));
+type Unclear = ReturnType<typeof readThought>['unclear'];
+const whichOf = (u: Unclear, now: Date, pick: (day: number) => Plan): Plan['which'] => ({ ask: u.ask, days: u.days.map((k) => daysAhead(k, now)).map((day) => ({ day, name: sayExactDay(day, now) })), pick });
+
+/** The answer to "which Friday?", or null when they went on to something else. */
+export function pickDay(said: string, which: Plan['which'], now: Date): number | null {
+  const s = said.toLowerCase(), [a, b] = which.days, named = readThought(`x ${said}`, now);
+  if (/\b(first|sooner|earlier|nearest|closest|this (coming )?(one|week|friday)|former)\b/.test(s)) return a.day;
+  if (/\b(second|later|latter|after( that)?|week after|further|next (one|week))\b/.test(s)) return b.day;
+  const day = named.date && !named.unclear ? daysAhead(named.date, now) : null, date = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/)?.[1];
+  return which.days.find((d) => d.day === day || (date && d.name.endsWith(` ${date}`)))?.day ?? null;
+}
 const FIXED = (t: GardenTask): Plan => ({ say: `${t.title} comes from your calendar, so its day changes there.`, ops: [] });
 
 /** Understands a plain request, or returns null. */
@@ -128,11 +143,11 @@ export function understandHere(raw: string, c: Scene): Plan | null {
     ?? s.match(/^(?:move|push|put|bring|do) (.+?) (today|tomorrow|next week)$/)
     ?? s.match(/^(.+?) (?:can|could|has to|needs to|should|must)(?: be| wait| happen| move)*(?: done)? ?(?:to|until|till|on|by)? (today|tomorrow|next week|next month|(?:next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)$/))) {
     const t = about(m[1]), rest = /^(later|the bottom|whenever|no date|someday|sometime)$/.test(m[2]), day = rest ? (m[2] === 'later' ? 12 : null) : dayOf(m[2]);
-    const time = readThought(`x ${m[2]}`, c.now).time;
+    const read = readThought(`x ${m[2]}`, c.now), time = read.time;
     if (t && day !== undefined) {
       if (t.fixed) return FIXED(t);
-      const said = day == null ? '' : sayDay(day, c.now);
-      return act(day == null ? `${t.title} rests at the bottom until you want it.` : `${t.title}: ${said.replace(/^T(oday|omorrow)$/, 't$1')}${time ? ` at ${sayTime(time)}` : ''}.`, { op: 'move', id: t.id, day, ...(time && { time }) });
+      const to = (on: number | null) => act(on == null ? `${t.title} rests at the bottom until you want it.` : `${t.title}: ${sayDay(on, c.now).replace(/^T(oday|omorrow)$/, 't$1')}${time ? ` at ${sayTime(time)}` : ''}.`, { op: 'move', id: t.id, day: on, ...(time && { time }) });
+      return !rest && read.unclear ? { say: '', ops: [], which: whichOf(read.unclear, c.now, to) } : to(day);
     }
   }
   if ((m = s.match(/^(.+?) can wait$/) ?? s.match(/^not (?:the )?(.+?) today$/) ?? s.match(/^(?:forget|drop) (?:the )?date (?:on|for) (.+)$/))) {
@@ -143,6 +158,12 @@ export function understandHere(raw: string, c: Scene): Plan | null {
       return act(day == null ? `${t.title} rests at the bottom until you want it.` : `${t.title} can wait. It’s in Later.`, { op: 'move', id: t.id, day });
     }
   }
+  if ((m = s.match(/^(un)?pin (.+?)(?: (?:to|at|from) the top)?$/) ?? s.match(/^()(?:keep|put|leave|stick) (.+?) (?:at|on|to) (?:the )?top$/))) {
+    const t = about(m[2]);
+    if (t) return m[1] ? act(`${t.title} goes back to where its day puts it.`, { op: 'pin', id: t.id, yes: false }) : act(`${t.title} stays at the top until you unpin it.`, { op: 'pin', id: t.id, yes: true });
+  }
+  if ((m = s.match(/^why (?:is|are|does) (.+?) (?:there|here|so high|so low|(?:at |on |near )?(?:the )?(?:top|bottom)|first|up there|down there)$/))) { const t = about(m[1]); if (t) return act(whyHere(t, c.now), { op: 'show', view: 'bubbles', ids: [t.id] }); }
+  if (/^(what (did|have) i (do|done|finish|finished|get done|gotten done)( today| this week| so far)?|show me what (i did|i've done|i finished|got done))$/.test(s)) return act('Here’s what got done, at the end of the list.', { op: 'show', view: 'list' });
   if ((m = s.match(/^(.+?) (?:really )?(?:matters|is (?:really |very )?important|is a big deal)( to me| a lot)?$/))) { const t = about(m[1]); if (t) return act(`${t.title} floats a little higher now.`, { op: 'matters', id: t.id, yes: true }); }
   if ((m = s.match(/^(?:delete|remove|get rid of|take off|scrap|drop) (.+)$/))) { const t = about(m[1]); if (t) return act(`${t.title} is gone.`, { op: 'remove', id: t.id }); }
   return null;
@@ -152,16 +173,21 @@ const FILLER = '(?:(?:ok(?:ay)?|hey|so|um+|uh+|oh|and|also|please)[,\\s]+)*';
 const NEW = new RegExp(`^${FILLER}(?:add|remind me|i (?:really )?(?:need|have|got|gotta|want|should)(?: to)?|we (?:need|have) to|don'?t (?:let me )?forget|remember to|put down|write down|new task)\\b`, 'i');
 const LEAD = new RegExp(`^${FILLER}(?:add|put down|write down|new task)(?: a task(?: to)?| to my list)?[:,]?\\s+`, 'i');
 
-/** One short, clearly new thing, or a run of them. */
-export function addedHere(raw: string, now: Date, anyway = false): Plan | null {
-  if (!anyway && !NEW.test(raw.trim())) return null;
-  const ops = splitDump(raw).map((p) => p.replace(LEAD, '')).filter((p) => words(p).length).slice(0, 8).map((p): Extract<Op, { op: 'add' }> => {
-    const r = readThought(p, now);
-    return { op: 'add', title: r.title, day: r.date ? daysAhead(r.date, now) : null, ...(r.time && { time: r.time }), minutes: r.minutes, areas: r.areas };
-  });
-  if (!ops.length) return null;
-  const [one] = ops;
-  return { ops, say: ops.length > 1 ? `Added ${count(ops.length).toLowerCase()}.` : `Added “${one.title}”. ${one.day == null ? 'No date, so it rests at the bottom.' : `${sayDay(one.day, now)}${one.time ? ` at ${sayTime(one.time)}` : ''}.`}` };
+/** One short, clearly new thing, or a run of them. `picked` holds days already settled, by place in the run. */
+export function addedHere(raw: string, now: Date, anyway = false, picked: Record<number, number> = {}): Plan | null {
+  const parts = splitDump(raw).map((p) => p.replace(LEAD, '')).filter((p) => words(p).length).slice(0, 8), read = parts.map((p) => readThought(p, now));
+  // "Finish the draft tomorrow; pick up supplies; and call Sam" is a list, even with no "add" in front.
+  if (!anyway && !NEW.test(raw.trim()) && !(parts.length > 1 && /;/.test(raw))) return null;
+  if (!read.length) return null;
+  const open = read.findIndex((r, i) => r.unclear && picked[i] === undefined);
+  if (open >= 0) {
+    const ask = read.length > 1 ? `${read[open].title}: ${read[open].unclear.ask.replace(/^W/, 'w')}` : read[open].unclear.ask;
+    return { say: '', ops: [], which: whichOf({ ...read[open].unclear, ask }, now, (day) => addedHere(raw, now, true, { ...picked, [open]: day })) };
+  }
+  const ops = read.map((r, i): Extract<Op, { op: 'add' }> => ({ op: 'add', title: r.title, day: picked[i] ?? (r.date ? daysAhead(r.date, now) : null), ...(r.time && { time: r.time }), minutes: r.minutes, areas: r.areas }));
+  const [one] = ops, when = (o: typeof one) => `${sayDay(o.day, now)}${o.time ? ` at ${sayTime(o.time)}` : ''}`;
+  const each = ops.slice(0, 4).map((o) => (o.day == null ? o.title : `${o.title}, ${when(o).replace(/^T(?=oday|omorrow)/, 't')}`)).join('. ');
+  return { ops, say: ops.length > 1 ? `Added ${count(ops.length).toLowerCase()}. ${each}${ops.length > 4 ? `. And ${ops.length - 4} more` : ''}.` : `Added “${one.title}”. ${one.day == null ? 'No date, so it rests at the bottom.' : `${when(one)}.`}` };
 }
 
 /* ---------- the AI helper ---------- */
@@ -184,7 +210,7 @@ ${history.length ? `Just before: ${JSON.stringify(history.slice(-3))}\n` : ''}
 Answer: {"say": string, "ops": [op, ...]}
 Each op is one of:
 {"op":"add","title","day","time":"HH:MM" only if they gave a clock time,"min","areas":[1 to 3],"touches":{area: what finishing it does for that part of life, under 7 words},"steps":[0 to 3 tiny first actions],"links":[[existing task id, how the two affect each other, under 7 words]]}
-{"op":"move","id","day","time":optional}  {"op":"done","id"}  {"op":"start","id"}  {"op":"steps","id","done": how many steps are finished in total}  {"op":"matters","id","yes":true|false}  {"op":"change","id","title":optional,"min":optional,"areas":optional}  {"op":"remove","id"}
+{"op":"move","id","day","time":optional}  {"op":"done","id"}  {"op":"start","id"}  {"op":"steps","id","done": how many steps are finished in total}  {"op":"matters","id","yes":true|false}  {"op":"pin","id","yes":true|false} keeps one task at the top  {"op":"change","id","title":optional,"min":optional,"areas":optional}  {"op":"remove","id"}
 {"op":"link","id","to","why"}  {"op":"atom","id"} shows what one task touches  {"op":"home","id"} offers one task to do now
 {"op":"show","view":"home|bubbles|atoms|list|days","area":optional}
 
@@ -239,7 +265,7 @@ export function checkAnswer(answer: string, c: Scene): Plan | null {
     else if (o.op === 'move') { if (t.fixed) fixed = t; else if (day !== undefined) ops.push({ op: 'move', id: t.id, day, ...when }); }
     else if (o.op === 'steps') { if (typeof o.done === 'number' && Number.isFinite(o.done)) ops.push({ op: 'steps', id: t.id, done: Math.max(0, Math.round(o.done)) }); }
     else if (o.op === 'done' || o.op === 'start' || o.op === 'remove' || o.op === 'atom' || o.op === 'home') ops.push({ op: o.op, id: t.id });
-    else if (o.op === 'matters') ops.push({ op: 'matters', id: t.id, yes: o.yes !== false });
+    else if (o.op === 'matters' || o.op === 'pin') ops.push({ op: o.op, id: t.id, yes: o.yes !== false });
     else if (o.op === 'change') {
       const title = text(o.title, 80), minutes = mins(o.min), areas = areaList(o.areas);
       if (title || minutes || areas.length) ops.push({ op: 'change', id: t.id, ...(title && { title }), ...(minutes && { minutes }), ...(areas.length && { areas }) });

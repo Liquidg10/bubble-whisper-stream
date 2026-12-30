@@ -1,8 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AREAS, faceUrl, orbUrl, type AreaId, type LookId } from './areas';
 import { curvePath, dayAtHeight, dayOfRow, layAtoms, layBubbles, layDays, layOneAtom, sizeOf, type Curve, type Frame, type Point, type Spot } from './layout';
-import { areasOf, isStarted, LEVELS, listOf, nextStep, sayDay, sayLength, sayWhen, stepsDone, type GardenTask } from './model';
-import { Face, Orb, orbLabel } from './pieces';
+import { areasOf, isStarted, LEVELS, listOf, nextStep, sayDay, sayLength, sayWhen, stepsDone, whyHere, type Finished, type GardenTask } from './model';
+import { Face, Orb, orbLabel, Pin } from './pieces';
 
 export interface ViewProps {
   tasks: GardenTask[]; now: Date; F: Frame; look: LookId; friends: boolean;
@@ -12,7 +12,7 @@ export interface ViewProps {
 }
 
 /* ---------- moving a task by hand ---------- */
-interface Drop { task: GardenTask; x: number; y: number }
+interface Drop { task: GardenTask; x: number; y: number; /** Moved only sideways, so its day stays. */ level: boolean }
 function useDrag(onDrop: (d: Drop) => void) {
   const [held, setHeld] = useState<{ id: string; x: number; y: number } | null>(null);
   const from = useRef<{ spot: Spot; sx: number; sy: number; on: boolean } | null>(null), moved = useRef(false);
@@ -23,7 +23,7 @@ function useDrag(onDrop: (d: Drop) => void) {
     setHeld(null);
     moved.current = true;
     setTimeout(() => { moved.current = false; }, 60);
-    if (keep) onDrop({ task: g.spot.task, x: g.spot.x + e.clientX - g.sx, y: g.spot.y + e.clientY - g.sy });
+    if (keep) onDrop({ task: g.spot.task, x: g.spot.x + e.clientX - g.sx, y: g.spot.y + e.clientY - g.sy, level: Math.abs(e.clientY - g.sy) < 26 });
   };
   return {
     held,
@@ -49,9 +49,9 @@ export type Moved = { x: number; day?: number | null };
 /* ---------- Bubbles ---------- */
 export function BubblesView({ tasks, now, F, look, touched, onOpen, onMove }: ViewProps & { onMove: (t: GardenTask, to: Moved) => void }) {
   const at = useMemo(() => layBubbles(tasks, F), [tasks, F]);
-  const drag = useDrag(({ task, x, y }) => {
+  const drag = useDrag(({ task, x, y, level }) => {
     const r = sizeOf(task, F) / 2;
-    onMove(task, { x: Math.max(0, Math.min(1, (x - F.l - r) / (F.r - F.l - 2 * r))), day: dayAtHeight(y, at, task) });
+    onMove(task, { x: Math.max(0, Math.min(1, (x - F.l - r) / (F.r - F.l - 2 * r))), day: level ? undefined : dayAtHeight(y, at, task) });
   });
   return (
     <>
@@ -60,7 +60,7 @@ export function BubblesView({ tasks, now, F, look, touched, onOpen, onMove }: Vi
       </div>
       {at.spots.map((s) => {
         const held = drag.held?.id === s.task.id ? drag.held : null;
-        return <Orb key={s.task.id} data-task={s.task.id} task={s.task} look={look} d={s.d} at={held ?? s} touched={touched.get(s.task.id)} className={held ? 'drag' : ''} aria-label={orbLabel(s.task, now)} {...drag.grip(s)} onClick={() => { if (!drag.justMoved()) onOpen(s.task.id); }} />;
+        return <Orb key={s.task.id} data-task={s.task.id} task={s.task} look={look} d={s.d} at={held ?? s} touched={touched.get(s.task.id)} className={held ? 'drag' : ''} aria-label={orbLabel(s.task, now)} title={whyHere(s.task, now)} {...drag.grip(s)} onClick={() => { if (!drag.justMoved()) onOpen(s.task.id); }} />;
       })}
     </>
   );
@@ -87,27 +87,31 @@ export function DaysView({ tasks, now, F, look, touched, onOpen, onMove }: ViewP
   );
 }
 
-export function ListView({ tasks, now, F, look, friends, touched, onOpen }: ViewProps) {
+export function ListView({ tasks, finished, now, F, look, friends, touched, onOpen, onBack }: ViewProps & { finished: Finished[]; onBack: (d: Finished) => void }) {
+  const groups: [string, GardenTask[]][] = [['Pinned', tasks.filter((t) => t.pinned)], ...LEVELS.map((name, level): [string, GardenTask[]] => [name, tasks.filter((t) => !t.pinned && t.level === level)])];
   return (
     <div className="lines" style={{ top: F.top + 2, bottom: F.H - F.floor + F.friend * 0.62 }} tabIndex={-1}>
-      {LEVELS.map((name, level) => {
-        const its = tasks.filter((t) => t.level === level);
-        return its.length > 0 && (
-          <section key={name} aria-label={name}>
-            <h2>{name}</h2>
-            {its.map((t) => {
-              const area = areasOf(t)[0] ?? null, src = orbUrl(look, area, isStarted(t));
-              return (
-                <button key={t.id} type="button" className={`line ${touched.has(t.id) ? 'touched' : ''}`} data-task={t.id} onClick={() => onOpen(t.id)}>
-                  <i className={`pic ${area ? '' : 'plainorb'} ${isStarted(t) && src ? 'lit' : ''}`} style={src ? { '--pic': `url(${src})`, ...(!isStarted(t) && { backgroundImage: `url(${src})` }) } as React.CSSProperties : { backgroundColor: area ? AREAS[area].tint[0] : '#dcd9d0' }} />
-                  <span className="what"><b>{t.title}</b><span>{[level || t.day < 0 ? sayWhen(t, now) : t.time && sayWhen(t, now), sayLength(t.minutes), isStarted(t) && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span></span>
-                  <span className="faces">{areasOf(t).map((a) => <Face key={a} area={a} friends={friends} />)}<span className="sr-only">{listOf(areasOf(t).map((a) => AREAS[a].name))}</span></span>
-                </button>
-              );
-            })}
-          </section>
-        );
-      })}
+      {groups.map(([name, its]) => its.length > 0 && (
+        <section key={name} aria-label={name}>
+          <h2>{name}</h2>
+          {its.map((t) => {
+            const area = areasOf(t)[0] ?? null, src = orbUrl(look, area, isStarted(t));
+            return (
+              <button key={t.id} type="button" className={`line ${touched.has(t.id) ? 'touched' : ''}`} data-task={t.id} onClick={() => onOpen(t.id)}>
+                <i className={`pic ${area ? '' : 'plainorb'} ${isStarted(t) && src ? 'lit' : ''}`} style={src ? { '--pic': `url(${src})`, ...(!isStarted(t) && { backgroundImage: `url(${src})` }) } as React.CSSProperties : { backgroundColor: area ? AREAS[area].tint[0] : '#dcd9d0' }} />
+                <span className="what"><b>{t.title}</b><span>{[t.pinned || t.level || t.day < 0 ? sayWhen(t, now) : t.time && sayWhen(t, now), sayLength(t.minutes), isStarted(t) && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span></span>
+                <span className="faces">{areasOf(t).map((a) => <Face key={a} area={a} friends={friends} />)}<span className="sr-only">{listOf(areasOf(t).map((a) => AREAS[a].name))}</span></span>
+              </button>
+            );
+          })}
+        </section>
+      ))}
+      {finished.length > 0 && (
+        <section aria-label="Done this week">
+          <h2>Done this week</h2>
+          {finished.map((d) => <div key={d.id} className="line did"><span className="what"><b>{d.title}</b></span><button type="button" className="less" aria-label={`Bring back “${d.title}”`} onClick={() => onBack(d)}>Bring back</button></div>)}
+        </section>
+      )}
     </div>
   );
 }
@@ -181,10 +185,11 @@ export function OneAtomView({ task, tasks, now, F, look, friends, touched, onOpe
 /* ---------- Home: one thing ---------- */
 const heroSize = (F: Frame) => ({ d: Math.max(130, Math.min(220, F.H * 0.26, F.W * 0.46)), y: F.small ? F.H * 0.24 : F.H * 0.25 });
 
-export function HomeView({ tasks, now, F, look, pick, skip, onOpen, onStart, onElse, onLook, onAdd, onTalk }: ViewProps & { pick: string | null; skip: number; onStart: (id: string) => void; onElse: () => void; onLook: () => void; onAdd: () => void; onTalk: () => void }) {
-  const soon = tasks.filter((t) => t.level < 2), t = tasks.find((x) => x.id === pick) ?? soon[skip % Math.max(1, soon.length)], { d, y } = heroSize(F);
+export function HomeView({ tasks, now, F, look, pick, skip, onOpen, onStart, onElse, onLook, onAdd, onTalk, back, onLetGo }: ViewProps & { /** They have been away a few days. */ back: boolean; /** Clears the days that went by, or null when there are none. */ onLetGo: (() => void) | null; pick: string | null; skip: number; onStart: (id: string) => void; onElse: () => void; onLook: () => void; onAdd: () => void; onTalk: () => void }) {
+  const soon = tasks.filter((t) => t.pinned || t.level < 2), t = tasks.find((x) => x.id === pick) ?? soon[skip % Math.max(1, soon.length)], { d, y } = heroSize(F);
   if (!t) return (
     <div className="next" style={{ top: F.H * 0.3 }}>
+      {back && <p className="hello">Good to see you.</p>}
       <h1>{tasks.length ? 'Nothing needs you today' : 'Nothing here yet'}</h1>
       <p>{tasks.length ? 'Everything left can wait.' : 'Say what’s on your mind, in any order. It’ll find its place.'}</p>
       <div className="row">{tasks.length ? <button type="button" onClick={onLook}>See what’s below</button> : <><button type="button" className="go" onClick={onTalk}>Talk</button><button type="button" onClick={onAdd}>Type one</button></>}</div>
@@ -197,9 +202,11 @@ export function HomeView({ tasks, now, F, look, pick, skip, onOpen, onStart, onE
       {near.map((x, i) => <Orb key={x.id} data-task={x.id} task={x} look={look} d={sizeOf(x, F) * (F.small ? 0.92 : 0.84)} at={{ x: spots[i][0] * F.W, y: spots[i][1] * F.H }} aria-label={orbLabel(x, now)} onClick={() => onOpen(x.id)} />)}
       <Orb key={t.id} data-task={t.id} task={t} look={look} d={d} at={{ x: F.W / 2, y }} aria-label={orbLabel(t, now)} onClick={() => onOpen(t.id)}><span className="mins">{sayLength(t.minutes)}</span><span className="ttl">{t.title}</span></Orb>
       <div className="next" style={{ top: y + d / 2 + (F.small ? 12 : 14) }}>
+        {back && <p className="hello">Good to see you. Here’s one place to start.</p>}
         <h1>{t.title}</h1>
-        <p>{sayWhen(t, now)}.{sure.length ? ` For ${listOf(sure)}.` : ''}{step && isStarted(t) ? ` Next: ${step.title}.` : ''}</p>
+        <p>{whyHere(t, now)}{sure.length ? ` For ${listOf(sure)}.` : ''}{step && isStarted(t) ? ` Next: ${step.title}.` : ''}</p>
         <div className="row"><button type="button" className="go" onClick={() => onStart(t.id)}>Start</button>{soon.length > 1 && <button type="button" onClick={onElse}>Something else</button>}</div>
+        {back && onLetGo && <p className="went">Some days went by while you were away. <button type="button" onClick={onLetGo}>Let them go</button></p>}
       </div>
     </>
   );

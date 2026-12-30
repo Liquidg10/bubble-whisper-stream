@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Helper } from './helper';
 import { hush, speak, type Ear, type EarTrouble, type MakeEar } from './speech';
-import { addedHere, checkAnswer, helperPrompt, understandHere, type Plan, type Scene } from './talk';
+import { addedHere, checkAnswer, helperPrompt, pickDay, understandHere, type Plan, type Scene } from './talk';
 
 /** People pause to think. This long without a word means they are done. */
 const PAUSE = 1300;
@@ -23,8 +23,10 @@ export interface TalkState {
   offer: string | null;
   /** Waiting to hear whether the AI helper may read this. */
   asks: string | null;
+  /** The days to choose between, when the words fit more than one. */
+  days: { name: string; day: number }[] | null;
 }
-const QUIET: Omit<TalkState, 'canListen'> = { open: false, listening: false, busy: false, live: '', said: '', answer: '', undo: false, offer: null, asks: null };
+const QUIET: Omit<TalkState, 'canListen'> = { open: false, listening: false, busy: false, live: '', said: '', answer: '', undo: false, offer: null, asks: null, days: null };
 
 interface Options {
   makeEar: MakeEar; helper: Helper | null; allowed: boolean | null; loud: boolean;
@@ -37,23 +39,28 @@ interface Options {
 export function useTalk(options: Options) {
   const [state, setState] = useState<TalkState>({ ...QUIET, canListen: false });
   const latest = useRef(options), ear = useRef<Ear | null>(null), heard = useRef(''), wait = useRef<ReturnType<typeof setTimeout>>();
-  const busy = useRef(false), open = useRef(false), next = useRef(''), stop = useRef<AbortController | null>(null), history = useRef<{ said: string; say: string }[]>([]);
+  const busy = useRef(false), open = useRef(false), next = useRef(''), stop = useRef<AbortController | null>(null), history = useRef<{ said: string; say: string }[]>([]), waiting = useRef<{ said: string; which: Plan['which'] } | null>(null);
   latest.current = options;
   const show = useCallback((part: Partial<TalkState>) => setState((s) => ({ ...s, ...part })), []);
 
   const close = useCallback(() => {
-    open.current = false; busy.current = false; heard.current = ''; next.current = '';
+    open.current = false; busy.current = false; heard.current = ''; next.current = ''; waiting.current = null;
     clearTimeout(wait.current); stop.current?.abort(); ear.current?.stop(); hush();
     setState((s) => ({ ...QUIET, canListen: s.canListen }));
   }, []);
 
-  const understand = useCallback(async (said: string, how: { helper?: boolean; anyway?: boolean } = {}) => {
+  const understand = useCallback(async (said: string, how: { helper?: boolean; anyway?: boolean; plan?: Plan } = {}) => {
     if (busy.current) { next.current = `${next.current} ${said}`.trim(); return; }
-    const { helper, allowed, scene, carry, loud } = latest.current, c = scene(), long = said.split(/\s+/).length > LONG;
+    const { helper, allowed, scene, carry, loud } = latest.current, c = scene();
+    // Someone was just asked which day. This may be the answer, or something else entirely.
+    const asked = waiting.current, day = asked && !how.anyway ? pickDay(said, asked.which, c.now) : null;
+    waiting.current = null;
+    if (day != null) how = { ...how, plan: asked.which.pick(day) };
+    const long = said.split(/\s+/).length > LONG;
     const mayAsk = !!helper && (how.helper ?? allowed ?? true);
     busy.current = true;
-    show({ said, answer: '', undo: false, offer: null, asks: null, live: '' });
-    let plan = how.anyway ? addedHere(said, c.now, true) : mayAsk && long ? null : understandHere(said, c), failed = false;
+    show({ said, answer: '', undo: false, offer: null, asks: null, days: null, live: '' });
+    let plan = how.plan ?? (how.anyway ? addedHere(said, c.now, true) : mayAsk && long ? null : understandHere(said, c)), failed = false;
     if (!plan && !how.anyway && mayAsk) {
       const simple = long ? null : addedHere(said, c.now);
       if (simple) plan = simple;
@@ -67,6 +74,7 @@ export function useTalk(options: Options) {
       }
     }
     plan ??= understandHere(said, scene()) ?? addedHere(said, c.now);
+    if (plan?.which) { waiting.current = { said, which: plan.which }; busy.current = false; show({ busy: false, answer: plan.which.ask, days: plan.which.days }); if (loud) { ear.current?.stop(); speak(plan.which.ask); } return; }
     if (!plan) show({ busy: false, offer: said, answer: failed ? 'The helper didn’t answer. Say it in smaller pieces, or keep it as a task.' : NO_IDEA });
     else {
       const result = await carry(plan);
@@ -106,12 +114,13 @@ export function useTalk(options: Options) {
     return () => { clearTimeout(wait.current); made?.close(); stop.current?.abort(); hush(); };
   }, [makeEar, flush, show]);
 
-  const listen = useCallback(() => { hush(); show({ said: '', answer: '', undo: false, offer: null, asks: null }); ear.current?.start(); }, [show]);
+  const listen = useCallback(() => { hush(); show({ said: '', answer: '', undo: false, offer: null, asks: null, days: null }); ear.current?.start(); }, [show]);
   const start = useCallback(() => { open.current = true; setState((s) => ({ ...QUIET, canListen: s.canListen, open: true })); ear.current?.start(); }, []);
   const pause = useCallback(() => ear.current?.stop(), []);
-  const answer = useCallback((say: string, undo = false) => show({ answer: say, undo, offer: null, asks: null }), [show]);
+  const choose = useCallback((day: number) => { const asked = waiting.current; waiting.current = null; if (asked) void understand(asked.said, { plan: asked.which.pick(day) }); }, [understand]);
+  const answer = useCallback((say: string, undo = false) => show({ answer: say, undo, offer: null, asks: null, days: null }), [show]);
   const allow = useCallback((yes: boolean, said: string) => { latest.current.onAllow(yes); if (yes) void understand(said, { helper: true }); else { const c = latest.current.scene(); const plan = understandHere(said, c) ?? addedHere(said, c.now); if (plan) void understand(said, { helper: false }); else show({ asks: null, offer: said, answer: NO_IDEA }); } }, [show, understand]);
 
-  return { state, start, listen, pause, close, understand, answer, allow };
+  return { state, start, listen, pause, close, understand, answer, allow, choose };
 }
 export type Talk = ReturnType<typeof useTalk>;

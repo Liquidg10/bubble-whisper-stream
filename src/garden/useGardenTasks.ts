@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBubbleStore } from '@/stores/bubbleStore';
 import { storageService } from '@/services/storage';
 import type { Bubble } from '@/types/bubble';
-import { readGarden } from './model';
+import { readFinished, readGarden } from './model';
+import { readSteps, saveSteps, untouched, withStep, type Step } from './undo';
 
-/** One press of undo: every bubble as it was, or null where there was none. */
 type Before = Map<string, Bubble | null>;
-const MOST_UNDO = 20;
+/** back: put back. none: nothing to undo. changed: something else has changed it since. failed: not saved. */
+export type Undone = 'back' | 'none' | 'changed' | 'failed';
 
 /** Collects changes to several tasks, so they are saved and undone together. */
 export interface Draft {
@@ -30,7 +31,9 @@ async function restore(id: string, was: Bubble | null) {
 export function useGardenTasks() {
   const bubbles = useBubbleStore((s) => s.bubbles), loading = useBubbleStore((s) => s.isLoading);
   const [now, setNow] = useState(() => new Date());
-  const past = useRef<Before[]>([]), queue = useRef<Promise<unknown>>(Promise.resolve());
+  const [past, setPast] = useState<Step[]>(readSteps), steps = useRef(past), queue = useRef<Promise<unknown>>(Promise.resolve());
+
+  const remember = useCallback((next: Step[]) => { steps.current = next; setPast(next); saveSteps(next); }, []);
 
   // Days turn over while the garden is open.
   useEffect(() => {
@@ -40,7 +43,7 @@ export function useGardenTasks() {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, []);
 
-  const tasks = useMemo(() => readGarden(bubbles, now), [bubbles, now]);
+  const tasks = useMemo(() => readGarden(bubbles, now), [bubbles, now]), finished = useMemo(() => readFinished(bubbles, now), [bubbles, now]);
 
   /** Runs one change after another, so a quick second press never overwrites the first. */
   const inTurn = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
@@ -50,7 +53,7 @@ export function useGardenTasks() {
   }, []);
 
   /** Saves a set of changes. Resolves to false, with nothing half done, if saving fails. */
-  const change = useCallback((edit: (draft: Draft) => void) => inTurn(async () => {
+  const change = useCallback((edit: (draft: Draft) => void, words = 'Your last change') => inTurn(async () => {
     const next = new Map<string, Bubble | null>();
     const get = (id: string) => (next.has(id) ? next.get(id) : stored().find((b) => b.id === id)) ?? null;
     try {
@@ -74,19 +77,22 @@ export function useGardenTasks() {
       for (const id of saved.reverse()) await restore(id, before.get(id) ?? null).catch(() => undefined);
       return false;
     }
-    past.current.push(before);
-    if (past.current.length > MOST_UNDO) past.current.shift();
+    const stamp = (id: string) => stored().find((b) => b.id === id)?.updatedAt ?? null;
+    remember(withStep(steps.current, { at: Date.now(), words, before: [...before], after: [...before.keys()].map((id) => [id, stamp(id)]) }));
     return true;
-  }), [inTurn]);
+  }), [inTurn, remember]);
 
-  /** Resolves to false when there is nothing to put back. */
-  const undo = useCallback(() => inTurn(async () => {
-    const before = past.current.pop();
-    if (!before) return false;
-    try { for (const [id, was] of before) await restore(id, was); return true; }
-    catch { past.current.push(before); return false; }
-  }), [inTurn]);
+  /** Works after a reload too, and never writes over something that changed since. */
+  const undo = useCallback((): Promise<Undone> => inTurn(async () => {
+    const step = steps.current.at(-1);
+    if (!step) return 'none';
+    if (!untouched(step, stored())) { remember(steps.current.slice(0, -1)); return 'changed'; }
+    try { for (const [id, was] of step.before) await restore(id, was); } catch { return 'failed'; }
+    remember(steps.current.slice(0, -1));
+    return 'back';
+  }), [inTurn, remember]);
 
-  return { tasks, now, loading, change, undo };
+  const bubble = useCallback((id: string) => stored().find((b) => b.id === id) ?? null, []);
+  return { tasks, finished, now, loading, change, undo, bubble, lastChange: past.at(-1) ?? null };
 }
 export type GardenStore = ReturnType<typeof useGardenTasks>;

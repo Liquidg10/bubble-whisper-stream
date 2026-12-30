@@ -1,6 +1,5 @@
 /**
- * Timeline 2.0 - Production-Ready Timeline with Mood Ribbons & Explanations
- * Replaces the current Timeline with enhanced features
+ * What was added and what was finished, day by day. It shows only what is saved, and never guesses a mood.
  */
 
 import React, { useState, useMemo } from 'react';
@@ -10,48 +9,22 @@ import { BubbleDetail } from '@/components/BubbleDetail';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Progress } from '@/components/ui/progress';
-import { 
-  Search, 
-  Filter, 
-  Calendar,
-  FileDown,
-  Play,
-  MoreVertical,
-  Star,
-  Sparkles,
-  TrendingUp,
-  Heart
-} from 'lucide-react';
+import { Search, FileDown, Play, MoreVertical } from 'lucide-react';
 import { 
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger 
 } from '@/components/ui/dropdown-menu';
-import { IntelligentMoodRibbon } from '@/components/IntelligentMoodRibbon';
-import { decisionTraceService } from '@/services/decisionTraceService';
 import { ttsService } from '@/services/tts';
 
-interface MoodRibbonData {
-  date: string;
-  mood: 'positive' | 'neutral' | 'negative';
-  energy: number; // 0-100
-  completion: number; // 0-100
-  highlights: string[];
-  because: string;
-}
+interface DaySummary { date: string; finished: string[]; added: string[] }
 
-interface AccomplishmentCelebration {
-  id: string;
-  title: string;
-  category: 'task' | 'habit' | 'milestone' | 'streak';
-  significance: 'minor' | 'major' | 'epic';
-  because: string;
-  celebratedAt: number;
-}
+const firstLine = (bubble: Bubble) => (bubble.content ?? '').split('\n')[0].trim() || 'Untitled';
+/** When something was finished. Older tasks only know when they last changed. */
+const finishedAt = (bubble: Bubble) => (bubble.metadata as { garden?: { doneAt?: number } } | undefined)?.garden?.doneAt ?? bubble.updatedAt;
 
 export const Timeline2: React.FC = () => {
   const { bubbles, isLoading } = useBubbleStore();
@@ -59,61 +32,19 @@ export const Timeline2: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
   const [selectedDate, setSelectedDate] = useState<string>('');
-  const [activeTab, setActiveTab] = useState('ribbons');
+  const [activeTab, setActiveTab] = useState('week');
 
-  // Mock mood ribbon data - in production, this would come from behavioral analytics
-  const moodRibbons = useMemo((): MoodRibbonData[] => {
-    const ribbons: MoodRibbonData[] = [];
-    const today = new Date();
-    
-    for (let i = 6; i >= 0; i--) {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      
-      const dayBubbles = bubbles.filter(bubble => {
-        const bubbleDate = new Date(bubble.createdAt);
-        return bubbleDate.toDateString() === date.toDateString();
-      });
-      
-      const completedTasks = dayBubbles.filter(b => b.type === 'Task' && b.content?.includes('completed'));
-      const totalTasks = dayBubbles.filter(b => b.type === 'Task');
-      
-      ribbons.push({
-        date: date.toISOString().split('T')[0],
-        mood: completedTasks.length > totalTasks.length * 0.7 ? 'positive' : 
-              completedTasks.length > totalTasks.length * 0.3 ? 'neutral' : 'negative',
-        energy: Math.min(100, dayBubbles.length * 20 + Math.random() * 30),
-        completion: totalTasks.length > 0 ? (completedTasks.length / totalTasks.length) * 100 : 50,
-        highlights: dayBubbles.slice(0, 2).map(b => b.content || '').filter(Boolean),
-        because: `Based on ${completedTasks.length}/${totalTasks.length} tasks completed and ${dayBubbles.length} activities`
-      });
-    }
-    
-    return ribbons;
-  }, [bubbles]);
-
-  // Mock accomplishments - in production, this would be calculated from task completion patterns
-  const accomplishments = useMemo((): AccomplishmentCelebration[] => {
-    const now = Date.now();
-    return [
-      {
-        id: '1',
-        title: '7-day Task Completion Streak!',
-        category: 'streak',
-        significance: 'major',
-        because: 'You completed at least one task every day this week. Consistency builds momentum!',
-        celebratedAt: now - 3600000
-      },
-      {
-        id: '2', 
-        title: 'Inbox Zero Achieved',
-        category: 'milestone',
-        significance: 'minor',
-        because: 'Your timeline is clean and organized. A clear space supports clear thinking.',
-        celebratedAt: now - 7200000
-      }
-    ];
-  }, []);
+  // Only what is saved: what was added and what was finished, day by day.
+  const week = useMemo((): DaySummary[] => Array.from({ length: 7 }, (_, back) => {
+    const day = new Date();
+    day.setDate(day.getDate() - back);
+    const on = (at: number) => new Date(at).toDateString() === day.toDateString();
+    return {
+      date: day.toDateString(),
+      finished: bubbles.filter((b) => b.completed && on(finishedAt(b))).map(firstLine),
+      added: bubbles.filter((b) => on(b.createdAt)).map(firstLine),
+    };
+  }), [bubbles]);
 
   const filteredBubbles = useMemo(() => {
     let filtered = [...bubbles];
@@ -155,8 +86,6 @@ export const Timeline2: React.FC = () => {
   const handleExportData = async () => {
     const dataToExport = {
       bubbles: filteredBubbles,
-      moodRibbons,
-      accomplishments,
       exportedAt: new Date().toISOString()
     };
     
@@ -216,8 +145,8 @@ export const Timeline2: React.FC = () => {
         {/* Header */}
         <div className="flex items-center justify-between mb-8">
           <div>
-            <h1 className="text-4xl font-bold text-foreground mb-2">Timeline 2.0</h1>
-            <p className="text-muted-foreground">Your journey through time, with intelligent insights</p>
+            <h1 className="text-4xl font-bold text-foreground mb-2">Timeline</h1>
+            <p className="text-muted-foreground">What you added and what you finished</p>
           </div>
           <Button onClick={handleExportData} variant="outline" className="gap-2">
             <FileDown className="h-4 w-4" />
@@ -225,93 +154,29 @@ export const Timeline2: React.FC = () => {
           </Button>
         </div>
 
-        {/* Accomplishment Celebrations */}
-        {accomplishments.length > 0 && (
-          <div className="mb-8">
-            <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-warning" />
-              Recent Accomplishments
-            </h2>
-            <div className="grid gap-4 md:grid-cols-2">
-              {accomplishments.map(accomplishment => (
-                <Card key={accomplishment.id} className="border-warning/20 bg-warning/5">
-                  <CardContent className="p-4">
-                    <div className="flex items-start gap-3">
-                      <div className={`p-2 rounded-full ${
-                        accomplishment.significance === 'epic' ? 'bg-gradient-to-r from-primary to-secondary' :
-                        accomplishment.significance === 'major' ? 'bg-warning/20' : 'bg-accent/20'
-                      }`}>
-                        {accomplishment.category === 'streak' ? <TrendingUp className="h-4 w-4" /> :
-                         accomplishment.category === 'milestone' ? <Star className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
-                      </div>
-                      <div className="flex-1">
-                        <h3 className="font-medium text-sm">{accomplishment.title}</h3>
-                        <p className="text-xs text-muted-foreground mt-1">{accomplishment.because}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="ribbons">Mood Ribbons</TabsTrigger>
-            <TabsTrigger value="list">Detailed View</TabsTrigger>
+            <TabsTrigger value="week">Past 7 days</TabsTrigger>
+            <TabsTrigger value="list">Everything</TabsTrigger>
           </TabsList>
           
-          <TabsContent value="ribbons" className="space-y-6">
-            {/* Mood Ribbons View */}
-            <div className="space-y-4">
-              <h2 className="text-xl font-semibold">Past 7 Days</h2>
-              {moodRibbons.map(ribbon => (
-                <Card key={ribbon.date} className="p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="font-medium">{formatDateHeader(ribbon.date)}</h3>
-                    <Badge variant={ribbon.mood === 'positive' ? 'default' : ribbon.mood === 'neutral' ? 'secondary' : 'destructive'}>
-                      {ribbon.mood}
-                    </Badge>
+          <TabsContent value="week" className="space-y-6">
+            {week.map((day) => (
+              <Card key={day.date} className="p-4">
+                <h2 className="font-medium">{formatDateHeader(day.date)}</h2>
+                {day.finished.length + day.added.length === 0 && <p className="mt-1 text-sm text-muted-foreground">Nothing saved this day.</p>}
+                {([['Finished', day.finished], ['Added', day.added]] as const).map(([name, titles]) => titles.length > 0 && (
+                  <div key={name} className="mt-3">
+                    <h3 className="text-sm font-medium">{name}</h3>
+                    <ul className="mt-1 space-y-1 text-sm text-muted-foreground">
+                      {titles.slice(0, 8).map((title, i) => <li key={i} className="truncate">{title}</li>)}
+                      {titles.length > 8 && <li>And {titles.length - 8} more</li>}
+                    </ul>
                   </div>
-                  
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <div className="flex items-center justify-between text-sm mb-1">
-                          <span>Energy</span>
-                          <span>{Math.round(ribbon.energy)}%</span>
-                        </div>
-                        <Progress value={ribbon.energy} className="h-2" />
-                      </div>
-                      <div>
-                        <div className="flex items-center justify-between text-sm mb-1">
-                          <span>Completion</span>
-                          <span>{Math.round(ribbon.completion)}%</span>
-                        </div>
-                        <Progress value={ribbon.completion} className="h-2" />
-                      </div>
-                    </div>
-                    
-                    {ribbon.highlights.length > 0 && (
-                      <div>
-                        <p className="text-sm font-medium mb-1">Highlights:</p>
-                        <ul className="text-sm text-muted-foreground space-y-1">
-                          {ribbon.highlights.map((highlight, idx) => (
-                            <li key={idx} className="truncate">• {highlight}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    
-                    <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">
-                      <strong>Because:</strong> {ribbon.because}
-                    </p>
-                  </div>
-                </Card>
-              ))}
-            </div>
+                ))}
+              </Card>
+            ))}
           </TabsContent>
           
           <TabsContent value="list" className="space-y-6">

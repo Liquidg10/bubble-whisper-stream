@@ -29,6 +29,7 @@ export function TalkBar({ talk, tries, gap, aside, onUndo }: Props) {
           <div className="chips">
             {quiet && tries.map((t) => <button key={t} type="button" onClick={() => void talk.understand(t)}>{t}</button>)}
             {s.undo && !s.busy && <button type="button" onClick={onUndo}>Undo</button>}
+            {s.days?.map((d) => <button key={d.day} type="button" onClick={() => talk.choose(d.day)}>{d.name}</button>)}
             {s.asks && <><button type="button" onClick={() => talk.allow(true, s.asks)}>Use the helper</button><button type="button" onClick={() => talk.allow(false, s.asks)}>No, plain requests only</button></>}
             {s.offer && <button type="button" onClick={() => void talk.understand(s.offer, { anyway: true })}>Keep it as a task</button>}
           </div>

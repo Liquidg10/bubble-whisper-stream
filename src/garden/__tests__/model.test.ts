@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Bubble } from '@/types/bubble';
-import { belongsInGarden, changeBubble, newBubble, readGarden, readGardenTask, touchBubble, tieBubbles, untieBubble } from '../model';
+import { belongsInGarden, changeBubble, firstStep, newBubble, placeOf, readFinished, readGarden, whyHere, readGardenTask, touchBubble, tieBubbles, untieBubble } from '../model';
 
 const now = new Date(2026, 11, 30, 10, 0), DAY = 864e5;
 const old = (over: Partial<Bubble> = {}): Bubble => ({ id: 'a', type: 'Task', content: 'Send tax papers', createdAt: 1, updatedAt: 1, x: 100, y: 50, size: 0.5, tags: [], ...over } as Bubble);
@@ -27,6 +27,27 @@ describe('changing a task', () => {
   it('forgets the clock time with the date', () => { expect(read(changeBubble(fresh, { day: null }, now)).time).toBeNull(); });
   it('done and not done', () => { const done = changeBubble(fresh, { done: true }, now); expect(belongsInGarden(done)).toBe(false); expect(belongsInGarden(changeBubble(done, { done: false }, now))).toBe(true); });
   it('what matters shows in the matrix too', () => { const b = changeBubble(fresh, { matters: true, soon: true }, now); expect(read(b).matters).toBe(true); expect(b.metadata?.canonicalTask?.view?.matrix).toMatchObject({ importance: 3, urgency: 3, quadrant: 1 }); });
+});
+
+describe('pins, reasons and finished things', () => {
+  const later = newBubble({ title: 'Cancel the gym', day: 9 }, now), soon = newBubble({ title: 'Call the dentist', day: 0, time: '15:00' }, now);
+  it('a pin comes first and keeps the date', () => {
+    const [first] = readGarden([soon, changeBubble(later, { pin: true }, now)], now);
+    expect(first).toMatchObject({ title: 'Cancel the gym', pinned: true, day: 9, level: 2 });
+    expect(placeOf(first)).toBe(0);
+    expect(whyHere(first, now)).toMatch(/^You pinned it to the top\. It’s for /);
+  });
+  it('says why, and the reason moves with the day', () => {
+    expect(whyHere(read(soon), now)).toBe('At the top because it’s for today at 3 PM.');
+    expect(whyHere(read(changeBubble(soon, { day: 2 }, now)), now)).toBe('It’s for Friday. It rises as the day gets closer.');
+    expect(whyHere(read(changeBubble(soon, { day: null }, now)), now)).toMatch(/^No date/);
+  });
+  it('today comes before a day that went by', () => { expect(readGarden([old({ metadata: due(-3) }), soon], now)[0].title).toBe('Call the dentist'); });
+  it('finished things can be seen for a week, however they were finished', () => {
+    const here = changeBubble(soon, { done: true }, now), board = { ...later, completed: true, updatedAt: now.getTime() - DAY }, ago = old({ completed: true, updatedAt: now.getTime() - 9 * DAY });
+    expect(readFinished([here, board, ago], now).map((d) => d.title)).toEqual(['Call the dentist', 'Cancel the gym']);
+  });
+  it('offers a first step only when it has a real one', () => { expect(firstStep(old({ content: 'Tidy the garage' }))).toBe('Choose one small surface or area to start with'); expect(firstStep(old({ content: 'Fix the tap' }))).toBeNull(); });
 });
 
 describe('parts of life', () => {

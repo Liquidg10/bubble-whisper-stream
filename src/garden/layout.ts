@@ -4,7 +4,7 @@
  */
 import scenes from './scenes.json';
 import type { AreaId, LookId } from './areas';
-import { areasOf, type GardenTask } from './model';
+import { areasOf, placeOf, type GardenTask } from './model';
 
 export type Point = [number, number];
 interface SceneShape { aspect: number; center: Point; rings: Point[][] }
@@ -49,7 +49,7 @@ type Loose = Spot & { y0: number; y1: number };
 
 /** A nearly full band starts from tidy rows, keeping everyone's left-to-right order. */
 function lineUp(items: Loose[], rows: number, F: Frame) {
-  const left = F.l + (F.small && items[0]?.task.level < 3 ? 46 : 0), lines: Loose[][] = Array.from({ length: rows }, () => []);
+  const left = F.l + (F.small && items[0] && placeOf(items[0].task) < 3 ? 46 : 0), lines: Loose[][] = Array.from({ length: rows }, () => []);
   const sum = items.reduce((a, o) => a + o.d + 5, 0);
   if (rows === 1 && sum < (F.r - left) * 0.62) return;
   [...items].sort((a, b) => a.x - b.x).forEach((o) => { lines.reduce((a, b) => (b.reduce((n, x) => n + x.d, 0) < a.reduce((n, x) => n + x.d, 0) ? b : a)).push(o); });
@@ -94,16 +94,16 @@ export function layBubbles(tasks: GardenTask[], F: Frame): BubbleLayout {
   const friendTop = F.floor - (F.friend ? F.friend * 0.74 : F.small ? 62 : 92), room = friendTop - F.top - (F.small ? 58 : 70);
   // Each band gets as many rows as it needs while there is height for them, soonest first.
   // What doesn't fit waits in the list, so nothing is ever stacked on top of something else.
-  const wide = (F.r - F.l) * (F.small ? 0.84 : 0.88), need = [0, 1, 2].map((l) => tasks.filter((t) => t.level === l).reduce((sum, t) => sum + sizeOf(t, F) + 5, 0) / wide);
-  const dated = tasks.filter((t) => t.level < 3), usual = dated.length ? dated.reduce((sum, t) => sum + sizeOf(t, F), 0) / dated.length : 100;
+  const wide = (F.r - F.l) * (F.small ? 0.84 : 0.88), need = [0, 1, 2].map((l) => tasks.filter((t) => placeOf(t) === l).reduce((sum, t) => sum + sizeOf(t, F) + 5, 0) / wide);
+  const dated = tasks.filter((t) => placeOf(t) < 3), usual = dated.length ? dated.reduce((sum, t) => sum + sizeOf(t, F), 0) / dated.length : 100;
   const rows = [1, 1, 1], most = Math.floor(room / (usual * 0.98));
   for (let left = most - 3; left > 0; left--) { const l = [0, 1, 2].reduce((b, k) => (need[k] / rows[k] > need[b] / rows[b] + 0.01 ? k : b), 0); if (need[l] <= rows[l]) break; rows[l]++; }
   const used = [0, 0, 0];
   const shown = tasks.filter((t) => {
-    if (t.level === 3) return (floor += sizeOf(t, F) * (F.small ? 0.78 : 0.86)) <= onFloor;
+    if (placeOf(t) === 3) return (floor += sizeOf(t, F) * (F.small ? 0.78 : 0.86)) <= onFloor;
     const d = sizeOf(t, F) + 5;
-    if (used[t.level] && used[t.level] + d > wide * rows[t.level]) return false;
-    used[t.level] += d;
+    if (used[placeOf(t)] && used[placeOf(t)] + d > wide * rows[placeOf(t)]) return false;
+    used[placeOf(t)] += d;
     return true;
   });
   // A fuller band gets more height, so a busy week never squeezes today.
@@ -114,7 +114,7 @@ export function layBubbles(tasks: GardenTask[], F: Frame): BubbleLayout {
   bands[2][1] += F.small ? 26 : 40;
   const looseTop = friendTop - (F.small ? 58 : 84);
   const spots = shown.map((task): Loose => {
-    const l = task.level, loose = l === 3, b = loose ? [looseTop, F.floor - 2] : bands[l], d = sizeOf(task, F) * (loose ? (F.small ? 0.78 : 0.86) : 1);
+    const l = placeOf(task), loose = l === 3, b = loose ? [looseTop, F.floor - 2] : bands[l], d = sizeOf(task, F) * (loose ? (F.small ? 0.78 : 0.86) : 1);
     const k = l === 1 ? ((task.day ?? 4) - 1) / 6 : l === 2 ? clamp(((task.day ?? 12) - 7) / 24, 0, 1) : rows[0] > 1 ? task.x * 7 % 1 : 0.3;
     return {
       task, d, x: F.l + d / 2 + task.x * (F.r - F.l - d),
@@ -122,7 +122,7 @@ export function layBubbles(tasks: GardenTask[], F: Frame): BubbleLayout {
       y0: b[0] + (F.small && l > 0 && l < 3 ? 16 : 0), y1: b[1] + (F.small && l === 1 ? 6 : 0),
     };
   });
-  [0, 1, 2, 3].forEach((l) => { if (l === 3 || used[l] > wide * rows[l] * 0.62) lineUp(spots.filter((s) => s.task.level === l), l === 3 ? 1 : rows[l], F); });
+  [0, 1, 2, 3].forEach((l) => { if (l === 3 || used[l] > wide * rows[l] * 0.62) lineUp(spots.filter((s) => placeOf(s.task) === l), l === 3 ? 1 : rows[l], F); });
   settle(spots, F, looseTop);
   return { spots, bands, looseTop, hidden: tasks.length - shown.length };
 }
@@ -130,10 +130,10 @@ export function layBubbles(tasks: GardenTask[], F: Frame): BubbleLayout {
 /** What a place on the screen means when someone lets go there. Undefined means "same as before". */
 export function dayAtHeight(y: number, at: Pick<BubbleLayout, 'bands' | 'looseTop'>, was: GardenTask): number | null | undefined {
   const [, week, later] = at.bands;
-  if (y > at.looseTop + 30) return was.level === 3 ? undefined : null;
-  if (y > later[0]) return was.level === 2 ? undefined : 12;
+  if (y > at.looseTop + 30) return placeOf(was) === 3 ? undefined : null;
+  if (y > later[0]) return placeOf(was) === 2 ? undefined : 12;
   if (y > week[0]) return clamp(1 + Math.round((y - week[0]) / (week[1] - week[0]) * 5), 1, 6);
-  return was.level === 0 ? undefined : 0;
+  return placeOf(was) === 0 ? undefined : 0;
 }
 
 /* ---------- Day by day ---------- */

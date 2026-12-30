@@ -11,8 +11,10 @@ const letters = (title: string, d: number) => {
   return Math.max(11, Math.min(fit, d * 0.8 / (longest * 0.62)));
 };
 
-interface OrbProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'title'> {
-  task: Pick<GardenTask, 'title' | 'touches' | 'steps'>;
+export const Pin = () => <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 3h8l-1.2 6.2L18 13v2h-5v6l-1 1.5L11 21v-6H6v-2l3.2-3.8z" /></svg>;
+
+interface OrbProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  task: Pick<GardenTask, 'title' | 'touches' | 'steps'> & { pinned?: boolean };
   look: LookId;
   d: number;
   /** Where its middle goes. Leave out to let it sit in the page. */
@@ -36,6 +38,7 @@ export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, 
       } as React.CSSProperties}
     >
       <i key={touched ?? 0} style={src ? { backgroundImage: `url(${src})` } : undefined} />
+      {task.pinned && <span className="pin" aria-hidden="true"><Pin /></span>}
       {extra}
       <b>{children ?? short(task.title, d)}</b>
     </Tag>
@@ -44,7 +47,7 @@ export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, 
 Orb.displayName = 'Orb';
 
 /** How a task is read out by a screen reader. */
-export const orbLabel = (t: GardenTask, now: Date) => [t.title, sayWhen(t, now), sayLength(t.minutes), isStarted(t) && 'started'].filter(Boolean).join(', ');
+export const orbLabel = (t: GardenTask, now: Date) => [t.title, sayWhen(t, now), sayLength(t.minutes), isStarted(t) && 'started', t.pinned && 'pinned'].filter(Boolean).join(', ');
 
 /** The creature for a part of life, or a dot of its color where the creatures are not wanted. */
 export function Face({ area, friends, className }: { area: AreaId; friends: boolean; className?: string }) {

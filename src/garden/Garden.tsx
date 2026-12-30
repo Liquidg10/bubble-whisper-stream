@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AREAS, AREA_IDS, faceUrl, LOOKS, sceneUrl, type AreaId } from './areas';
 import type { Helper } from './helper';
 import { FRIEND_ORDER, frameOf, friendSpot, layBubbles } from './layout';
-import { areasOf, changeBubble, isStarted, listOf, mainArea, newBubble, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
+import { areasOf, changeBubble, firstStep, isStarted, listOf, mainArea, newBubble, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
 import { Face, startedWordOf } from './pieces';
 import { useGardenSettings, type GardenSettings } from './settings';
 import { AddSheet, FoldsSheet, SortSheet, TaskSheet, YoursSheet } from './sheets';
@@ -11,7 +11,8 @@ import { loadGardenFonts } from './loadGardenFonts';
 import { doneLine, type Op, type Plan } from './talk';
 import { TalkBar } from './TalkBar';
 import { Troupe } from './troupe';
-import { useGardenTasks, type Draft } from './useGardenTasks';
+import { useGardenTasks, type Draft, type Undone } from './useGardenTasks';
+import { useReturn } from './useReturn';
 import { useTalk } from './useTalk';
 import { AtomsView, BubblesView, DaysView, FocusView, HomeView, ListView, OneAtomView, type Moved, type ViewProps } from './views';
 import './garden.css';
@@ -19,6 +20,9 @@ import './garden.css';
 type Screen = 'home' | 'bubbles' | 'atoms' | 'focus';
 type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
 const SORT_AT_ONCE = 5;
+const UNDONE: Record<Undone, string> = { back: 'Put back.', none: 'There’s nothing to put back.', changed: 'That one has changed since, so I left it alone.', failed: 'That didn’t save. Nothing changed, so try it again.' };
+/** A reload this soon after a change still offers to undo it. */
+const JUST_NOW = 10 * 60_000;
 const screenOf = (hash: string): Screen => (hash === '#bubbles' ? 'bubbles' : hash === '#atoms' ? 'atoms' : 'home');
 
 function useSize() {
@@ -45,7 +49,8 @@ export interface GardenProps {
 }
 
 export function Garden({ makeEar = browserEar, helper = null, still = false, onOldHome = null }: GardenProps) {
-  const { tasks, now, loading, change, undo } = useGardenTasks();
+  const { tasks, finished, now, loading, change, undo, bubble, lastChange } = useGardenTasks();
+  const [back, settleIn] = useReturn(now);
   const [settings, setSettings] = useGardenSettings();
   const { W, H } = useSize();
   const [screen, setScreen] = useState<Screen>(() => screenOf(window.location.hash));
@@ -105,19 +110,23 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
 
   /* ---------- changing tasks ---------- */
   /** Every change by hand goes through here: saved first, then said, with a way back. */
-  const save = useCallback(async (edit: (d: Draft) => void, words: string | null, then?: () => void) => {
-    if (await change(edit)) { then?.(); if (words) say(words, true); } else say('That didn’t save. Nothing changed, so try it again.');
+  const save = useCallback(async (edit: (d: Draft) => void, words: string | null, then?: () => void, quietly = 'A small change.') => {
+    if (await change(edit, words ?? quietly)) { then?.(); if (words) say(words, true); } else say('That didn’t save. Nothing changed, so try it again.');
   }, [change, say]);
-  const putBack = useCallback(async () => (await undo()) ? 'Put back.' : 'There’s nothing to put back.', [undo]);
-  const edit = (id: string, how: Change, words: string | null = null, then?: () => void) => save((d) => { const b = d.get(id); if (b) d.put(changeBubble(b, how, new Date())); }, words, then);
+  const putBack = useCallback(async () => UNDONE[await undo()], [undo]);
+  const edit = (id: string, how: Change, words: string | null = null, then?: () => void) => save((d) => { const b = d.get(id); if (b) d.put(changeBubble(b, how, new Date())); }, words, then, `${how.pin ? 'Pinned' : how.pin === false ? 'Unpinned' : 'Changed'} “${bubble(id)?.content?.split('\n')[0] ?? 'a task'}”.`);
   const finish = (t: GardenTask) => edit(t.id, { done: true }, doneLine(t), () => { setOpen(null); setCenter(null); setPick(null); if (screen === 'focus') setScreen('home'); troupe.cheer(areasOf(t)); });
   const remove = (t: GardenTask) => save((d) => d.drop(t.id), `${t.title} is gone.`, () => { setOpen(null); setCenter(null); });
   const moveTo = (t: GardenTask, to: Moved) => {
     if (to.day !== undefined && t.fixed) { say(`${t.title} comes from your calendar, so its day changes there.`); return edit(t.id, { x: to.x }); }
     const words = to.day === undefined ? null : `${t.title}: ${to.day == null ? 'no date' : sayDay(to.day, now)}.`;
-    return edit(t.id, { x: to.x, ...(to.day !== undefined && { day: to.day, time: t.time }) }, words, () => { if (to.day != null && (t.day ?? 99) > to.day && to.day < 1) troupe.cheer(areasOf(t).slice(0, 1)); });
+    return edit(t.id, { x: to.x, ...(to.day !== undefined && { day: to.day, time: t.time, ...(t.pinned && { pin: false }) }) }, words, () => { if (to.day != null && (t.day ?? 99) > to.day && to.day < 1) troupe.cheer(areasOf(t).slice(0, 1)); });
   };
   const add = (t: NewTask) => { const b = newBubble(t, new Date()); return save((d) => d.put(b), `Added. ${t.day == null ? 'No date, so it rests at the bottom.' : `${sayDay(t.day, now)}.`}`, () => { go('bubbles'); setShape('soon'); ripple([b.id]); troupe.cheer(t.areas ?? []); }); };
+  /** Clears the days that went by while they were away. The tasks stay, resting at the bottom. */
+  const gone = tasks.filter((t) => t.day < 0 && !t.fixed && !t.pinned);
+  const letGo = () => save((d) => gone.forEach((t) => { const b = d.get(t.id); if (b) d.put(changeBubble(b, { day: null, time: null }, new Date())); }), 'Those days are let go. The tasks rest at the bottom.', settleIn);
+  const bringBack = (f: { id: string; title: string }) => edit(f.id, { done: false }, `${f.title} is back.`, () => ripple([f.id]));
   const beginSort = () => {
     const ids = tasks.filter((t) => t.unsorted).slice(0, SORT_AT_ONCE).map((t) => t.id);
     if (ids.length) setOpen({ kind: 'sort', ids, at: 0 }); else { setOpen(null); say('Everything already has its place.'); }
@@ -164,6 +173,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
         case 'remove': changes++; work.push((d) => d.drop(o.id)); gone.add(o.id); leave(o.id); break;
         case 'steps': { const n = Math.min(t.steps.length, o.done); if (n > stepsDone(t)) areasOf(t).slice(0, 1).forEach((a) => glad.add(a)); alter(o.id, { steps: t.steps.map((s, i) => ({ ...s, done: i < n })) }); hit.add(o.id); break; }
         case 'matters': alter(o.id, { matters: o.yes }); hit.add(o.id); moved = true; break;
+        case 'pin': alter(o.id, { pin: o.yes }); hit.add(o.id); moved = true; break;
         case 'change': {
           if (o.title || o.minutes) alter(o.id, { title: o.title, minutes: o.minutes });
           if (o.areas) { changes++; work.push((d) => { for (const a of AREA_IDS) { const b = d.get(o.id), has = t.touches.some((x) => x.area === a && x.sure), want = o.areas.includes(a); if (b && want !== has) d.put(touchBubble(b, a, { on: want })); } }); }
@@ -179,7 +189,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
       }
     };
     plan.ops.forEach(carryOne);
-    if (work.length && !(await change((d) => work.forEach((w) => w(d))))) return { say: 'That didn’t save, so nothing changed. Try it again.', undo: false };
+    if (work.length && !(await change((d) => work.forEach((w) => w(d)), plan.say || undefined))) return { say: 'That didn’t save, so nothing changed. Try it again.', undo: false };
     const shows = plan.ops.some((o) => ['start', 'atom', 'home', 'show', 'open'].includes(o.op));
     if (moved && !shows && shown !== 'atoms') { go('bubbles'); if (shape === 'days' && plan.ops.some((o) => (o.op === 'add' || o.op === 'move') && (o.day ?? 99) > 6)) setShape('soon'); }
     if (!plan.ops.some((o) => o.op === 'open')) setOpen(null);
@@ -199,10 +209,21 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     return tasks.length ? ['What’s next?', later && `Move “${later.title}” to next Monday`, today && `Mark “${today.title}” as done`].filter((x): x is string => !!x && x.length < 64) : ['Remind me to call the dentist tomorrow', 'I need to pay the water bill Friday'];
   }, [tasks]);
 
+  // Right after a reload, the last change can still be taken back from where it was.
+  useEffect(() => { if (lastChange && Date.now() - lastChange.at < JUST_NOW) say(`Last change: ${lastChange.words}`, true); /* once, on opening */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.matches('input, textarea, select');
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); void putBack().then((t) => say(t)); }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [putBack, say]);
+
   // Esc walks back one step at a time. Sheets handle their own.
-  const back = useRef(() => {});
-  back.current = () => { if (open) return; if (talking) closeTalk(); else if (shown === 'focus') go('home'); else if (center) setCenter(null); };
-  useEffect(() => { const on = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) back.current(); }; window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on); }, []);
+  const stepBack = useRef(() => {});
+  stepBack.current = () => { if (open) return; if (talking) closeTalk(); else if (shown === 'focus') go('home'); else if (center) setCenter(null); };
+  useEffect(() => { const on = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) stepBack.current(); }; window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on); }, []);
 
   const view: ViewProps = { tasks: some, now, F, look: settings.look, friends, touched, onOpen: (id) => { last.current = id; setOpen({ kind: 'task', id }); } };
   const openTask = open?.kind === 'task' ? tasks.find((t) => t.id === open.id) : null, sorting = open?.kind === 'sort' ? tasks.find((t) => t.id === open.ids[open.at]) : null;
@@ -215,6 +236,8 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     const its = tasks.filter((t) => areasOf(t).includes(a));
     say(its.length ? `${AREAS[a].name}: ${its.length} ${its.length === 1 ? 'thing' : 'things'}. Next is ${its[0].title}.` : `${AREAS[a].name}: nothing right now.`);
   };
+
+  const ideaFor = useMemo(() => { const b = openTask && !openTask.steps.length ? bubble(openTask.id) : null; return b && firstStep(b); }, [openTask, bubble]);
 
   return (
     <div ref={setRoot} className={`mm-garden ${talking ? 'talking' : ''} ${talking && !talk.state.live && !talk.state.said && !talk.state.busy ? 'hinting' : ''}`} data-look={settings.look} data-light={settings.light} data-move={move} data-contrast={settings.contrast} data-text={settings.text} data-letters={settings.letters} data-screen={shown}>
@@ -237,7 +260,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
         <button type="button" className="yours" onClick={() => setOpen({ kind: 'yours' })}><span className="wide">Make it yours</span><span className="slim">Yours</span></button>
       </header>
 
-      {shown === 'bubbles' && tasks.length > 0 && (
+      {shown === 'bubbles' && (tasks.length > 0 || finished.length > 0) && (
         <div className="tools">
           <button type="button" aria-pressed={shape === 'list'} onClick={() => setShape(shape === 'list' ? 'soon' : 'list')}>Line them up</button>
           {shape !== 'list' && <button type="button" aria-pressed={shape === 'days'} onClick={() => setShape(shape === 'days' ? 'soon' : 'days')}>Day by day</button>}
@@ -254,11 +277,11 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
 
       <main className="stage" aria-label={{ home: 'One thing to do', bubbles: 'Bubbles', atoms: 'Atoms', focus: 'One step at a time' }[shown]}>
         {loading && !tasks.length ? <p className="sr-only" role="status">Opening your tasks</p>
-          : shown === 'home' ? <HomeView {...view} tasks={tasks} pick={pick} skip={skip} onStart={(id) => { setCenter(id); setScreen('focus'); }} onElse={() => { setPick(null); setSkip((n) => n + 1); }} onLook={() => go('bubbles')} onAdd={() => setOpen({ kind: 'add' })} onTalk={startTalk} />
+          : shown === 'home' ? <HomeView {...view} tasks={tasks} pick={pick} skip={skip} onStart={(id) => { settleIn(); setCenter(id); setScreen('focus'); }} onElse={() => { setPick(null); setSkip((n) => n + 1); }} onLook={() => go('bubbles')} onAdd={() => setOpen({ kind: 'add' })} onTalk={startTalk} back={back} onLetGo={gone.length ? () => void letGo() : null} />
           : shown === 'focus' ? <FocusView task={centered} F={F} look={settings.look} onStep={(id) => void edit(centered.id, { steps: centered.steps.map((s) => (s.id === id ? { ...s, done: true } : s)) }, null, () => troupe.cheer(areasOf(centered).slice(0, 1)))} onDone={() => void finish(centered)} onStop={() => go('home')} />
           : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={tasks} task={centered} onCenter={setCenter} /> : <AtomsView {...view} tasks={tasks} focus={focus} onFocus={setFocus} onOpen={(id) => { last.current = id; setCenter(id); }} />)
-          : !tasks.length ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
-          : shape === 'list' ? <ListView {...view} tasks={tasks} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
+          : !tasks.length && !(shape === 'list' && finished.length) ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
+          : shape === 'list' ? <ListView {...view} tasks={tasks} finished={finished} onBack={(f) => void bringBack(f)} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
       </main>
 
       <div className="foot">
@@ -270,7 +293,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
           : <div className="acts"><button ref={talkButton} type="button" className="go" onClick={startTalk}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" /></svg>Talk</button><button type="button" onClick={() => setOpen({ kind: 'add' })}>Add a task</button></div>}
       </div>
 
-      {openTask && <TaskSheet key={openTask.id} task={openTask} tasks={tasks} now={now} friends={friends} inside={root} onClose={() => setOpen(null)}
+      {openTask && <TaskSheet key={openTask.id} idea={ideaFor} task={openTask} tasks={tasks} now={now} friends={friends} inside={root} onClose={() => setOpen(null)}
         onChange={(how, happy) => void edit(openTask.id, how, null, () => { if (happy) troupe.cheer(areasOf(openTask).slice(0, 1)); })}
         onTouch={(a, to) => void save((d) => { const b = d.get(openTask.id); if (b) d.put(touchBubble(b, a, to)); }, null)}
         onUntie={(link, owner) => void save((d) => { const b = d.get(owner); if (b) d.put(untieBubble(b, link)); }, null)}
@@ -278,7 +301,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
         onDone={() => void finish(openTask)} onRemove={() => void remove(openTask)} onAtom={() => { setCenter(openTask.id); setFocus(null); go('atoms'); }} onOpen={(id) => setOpen({ kind: 'task', id })} />}
       {open?.kind === 'add' && <AddSheet now={now} look={settings.look} friends={friends} inside={root} onAdd={(t) => { setOpen(null); void add(t); }} onTalk={startTalk} onClose={() => setOpen(null)} />}
       {sorting && open?.kind === 'sort' && <SortSheet key={sorting.id} task={sorting} at={open.at + 1} of={open.ids.length} look={settings.look} inside={root} onAnswer={(m, s) => void sortOne(sorting.id, m, s)} onClose={() => setOpen(null)} />}
-      {open?.kind === 'yours' && <YoursSheet settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
+      {open?.kind === 'yours' && <YoursSheet lastChange={lastChange?.words ?? null} onUndo={() => void putBack().then((t) => { setOpen(null); say(t); })} settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
       {open?.kind === 'folds' && <FoldsSheet inside={root} onClose={() => setOpen(null)} />}
     </div>
   );

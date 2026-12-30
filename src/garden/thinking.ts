@@ -12,6 +12,8 @@ export interface Thought {
   time: string | null;
   minutes: number | null;
   areas: AreaId[];
+  /** The words fit more than one day. The person picks, sooner day first; `date` is only the likelier one. */
+  unclear: { ask: string; days: string[] } | null;
 }
 
 /** Someone up at 1 AM is still in yesterday's day. The day turns over at this hour. */
@@ -55,7 +57,8 @@ export function guessAreas(text: string): AreaId[] {
 export function readThought(raw: string, now = new Date()): Thought {
   const today = lifeDay(now);
   let s = ` ${raw.replace(/\s+/g, ' ').trim()} `;
-  let date: Date | null = null, time: string | null = null, minutes: number | null = null;
+  let date: Date | null = null, time: string | null = null, minutes: number | null = null, unclear: Thought['unclear'] = null;
+  const either = (ask: string, a: Date, b: Date) => { unclear = { ask, days: [dayKey(a), dayKey(b)] }; };
   const take = (rx: RegExp, fn: (m: RegExpMatchArray) => unknown): boolean => {
     const m = s.match(rx);
     if (!m) return false;
@@ -90,13 +93,20 @@ export function readThought(raw: string, now = new Date()): Thought {
   if (!date) {
     const lead = '(?:(?:by|on|before|due|for)\\s+)?';
     void (take(rx(`${lead}(?:the\\s+)?day\\s+after\\s+tomm?orr?ow`), () => { date = addDays(today, 2); })
-    || take(rx(`${lead}(?:tomm?orr?ow|tmrw|tmr|tmw)(?=\\s+(?:morning|afternoon|evening|night)|\\b)`), () => { date = addDays(today, 1); })
+    || take(rx(`${lead}(?:tomm?orr?ow|tmrw|tmr|tmw)(?=\\s+(?:morning|afternoon|evening|night)|\\b)`), () => {
+      date = addDays(today, 1);
+      // Past midnight, "tomorrow" can mean after sleeping or the day after that.
+      if (now.getHours() < DAY_START) either('Which day is tomorrow?', date, addDays(today, 2));
+    })
     || take(rx(`${lead}(?:today|2day)`), () => { date = today; })
     || take(rx(`${lead}tonight`), () => { date = today; if (!time) time = '20:00'; })
     || take(rx('(?:right\\s+now|asap)'), () => { date = today; })
     || take(rx('this\\s+(morning|afternoon|evening)'), (m) => { date = today; time = { morning: '09:00', afternoon: '14:00', evening: '19:00' }[m[1].toLowerCase()]; })
     || take(rx(`${lead}(?:this|the)\\s+weekend`), () => { date = [0, 6].includes(today.getDay()) ? today : nextWd(6); })
-    || take(rx(`${lead}next\\s+weekend`), () => { date = addDays(nextWd(6), today.getDay() === 6 ? 0 : 7); })
+    || take(rx(`${lead}next\\s+weekend`), () => {
+      date = addDays(nextWd(6), today.getDay() === 6 ? 0 : 7);
+      if (![0, 6].includes(today.getDay())) either('Which weekend?', nextWd(6), date);
+    })
     || take(rx(`${lead}(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?month`), () => { date = new Date(today.getFullYear(), today.getMonth() + 1, 0); })
     || take(rx(`${lead}(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?week`), () => { date = today.getDay() === 5 ? today : nextWd(5); })
     || take(rx(`${lead}next\\s+week`), () => { date = nextWd(1); })
@@ -106,8 +116,11 @@ export function readThought(raw: string, now = new Date()): Thought {
       date = /^m/i.test(m[2]) ? new Date(today.getFullYear(), today.getMonth() + n, today.getDate()) : addDays(today, n * (/^w/i.test(m[2]) ? 7 : 1));
     })
     || take(rx(`${lead}(next\\s+|this\\s+)?${WD_RX}`), (m) => {
-      const w = m[2].toLowerCase();
-      date = nextWd(WD.indexOf(WD_FIX[w] || w), /next/i.test(m[1] || ''));
+      const w = m[2].toLowerCase(), name = WD_FIX[w] || w, i = WD.indexOf(name), next = /next/i.test(m[1] || ''), near = nextWd(i);
+      date = i === today.getDay() && /this/i.test(m[1] || '') ? today : nextWd(i, next);
+      const ask = `Which ${name[0].toUpperCase()}${name.slice(1)}?`;
+      if (next && date.getTime() !== near.getTime()) either(ask, near, date);
+      else if (!m[1] && i === today.getDay()) either(ask, today, near);
     })
     || take(rx('(?:by|on|this|next|due)\\s+(sun|mon|tues?|weds?|thurs?|thu|fri|sat)\\.?'), (m) => { date = nextWd(WD_SHORT[m[1].toLowerCase()]); })
     || take(rx(`${lead}${MO_RX}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`), (m) => setMD(MO.indexOf(m[1].slice(0, 3).toLowerCase()), +m[2], m[3]))
@@ -137,6 +150,11 @@ export function readThought(raw: string, now = new Date()): Thought {
     time = `${pad(h)}:${pad(m)}`;
   };
   const tl = '(?:(?:at|by|around|before|@)\\s*)?';
+  // "at three", "three o'clock", "half past two"
+  const HOURS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], H_RX = `(${HOURS.join('|')})`;
+  s = s.replace(rx(`(at|by|around|before)\\s+half\\s+past\\s+${H_RX}`), (_, at, h) => `${at} ${HOURS.indexOf(h.toLowerCase()) + 1}:30`)
+    .replace(rx(`(at|by|around|before)\\s+${H_RX}(?:\\s+(thirty|fifteen))?(?!\\s+[a-z]+s\\b)`), (_, at, h, m) => `${at} ${HOURS.indexOf(h.toLowerCase()) + 1}${m ? (/th/i.test(m) ? ':30' : ':15') : ''}`)
+    .replace(rx(`${H_RX}(?=\\s*(?:[ap]\\.?m\\.?|o'?clock))`), (h) => String(HOURS.indexOf(h.toLowerCase()) + 1));
   if (!time) {
     void (take(rx(`${tl}(\\d{1,2})(?::(\\d{2}))?\\s*([ap])\\.?m?\\.?`), (m) => clock(m[1], m[2], m[3]))
     || take(rx(`${tl}(\\d{1,2}):(\\d{2})`), (m) => clock(m[1], m[2], +m[1] === 12 ? 'p' : null))
@@ -162,7 +180,7 @@ export function readThought(raw: string, now = new Date()): Thought {
     .replace(/\s+([,.!?])/g, '$1').replace(/^[\s,.;:-]+|[\s,;:-]+$/g, '').replace(/\.$/, '');
   if (!title) title = raw.trim();
   title = title[0].toUpperCase() + title.slice(1);
-  return { title, date: date && dayKey(date), time, minutes, areas: guessAreas(raw) };
+  return { title, date: date && dayKey(date), time, minutes, areas: guessAreas(raw), unclear: date ? unclear : null };
 }
 
 // A messy paragraph becomes separate things.

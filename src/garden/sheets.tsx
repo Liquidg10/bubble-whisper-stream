@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router-dom';
 import { AREAS, AREA_IDS, LOOK_IDS, LOOKS, thumbUrl, type AreaId } from './areas';
-import { isStarted, LEVELS, listOf, newStep, sayDay, sayLength, sayWhen, stepsDone, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
-import { Choice, Face, Orb } from './pieces';
+import { daysFrom, isStarted, LEVELS, listOf, newStep, sayDay, sayExactDay, sayLength, sayWhen, stepsDone, whyHere, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
+import { Choice, Face, Orb, Pin } from './pieces';
 import type { GardenSettings } from './settings';
 import { canSpeak } from './speech';
 import { fromKey, lifeDay, readThought, sayTime } from './thinking';
@@ -52,9 +52,11 @@ interface TaskSheetProps {
   onTouch: (area: AreaId, to: { on: boolean; why?: string; takes?: boolean }) => void;
   onUntie: (linkId: string, ownerId: string) => void;
   onTie: (id: string) => void;
+  /** One small way to begin, when there are no steps yet. */
+  idea: string | null;
   onDone: () => void; onRemove: () => void; onAtom: () => void; onOpen: (id: string) => void; onClose: () => void;
 }
-export function TaskSheet({ task: t, tasks, now, friends, inside, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onOpen, onClose }: TaskSheetProps) {
+export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onOpen, onClose }: TaskSheetProps) {
   const [step, setStep] = useState(''), [tying, setTying] = useState(false);
   const free = AREA_IDS.filter((a) => !t.touches.some((x) => x.area === a));
   const addStep = () => { if (!step.trim()) return; onChange({ steps: [...t.steps, newStep(step.trim())] }); setStep(''); };
@@ -69,10 +71,11 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, onChange, onTo
       {t.fixed ? <p>{sayWhen(t, now)}. It comes from your calendar, so its day changes there.</p> : <>
         <Choice label="When" value={t.level} options={LEVELS.map((n, i) => [i as Level, n] as const)} onPick={(l) => onChange({ day: LEVEL_DAY[l], time: null })} />
         <div className="when">
-          <p>{t.day == null ? (t.level === 3 ? 'It rests at the bottom until you want it.' : 'No exact day yet.') : t.level === 0 ? `${sayWhen(t, now)}. It floats at the top.` : `${sayWhen(t, now)}. It rises as the day gets closer.`}</p>
+          <p>{whyHere(t, now)}</p>
           <label className="date">Pick a day<input type="date" value={dateValue} onChange={(e) => pickDate(e.target.value)} /></label>
         </div>
       </>}
+      <button type="button" className="plain pinit" aria-pressed={t.pinned} onClick={() => onChange({ pin: !t.pinned })}><Pin />{t.pinned ? 'Pinned to the top' : 'Pin it to the top'}</button>
 
       <h2>What it does for you</h2>
       {t.touches.map((x) => <TouchRow key={x.area} touch={x} friends={friends} onTouch={(to) => onTouch(x.area, to)} />)}
@@ -92,6 +95,7 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, onChange, onTo
         <input type="text" className="words" aria-label="Add a step" placeholder={t.steps.length ? 'What’s after that?' : 'What’s the first tiny thing?'} value={step} maxLength={120} autoComplete="off" onChange={(e) => setStep(e.target.value)} />
         {step.trim() && <button type="submit">Add</button>}
       </form>
+      {idea && !t.steps.length && !step && <div className="idea"><span>Maybe start with: {idea.replace(/^./, (c) => c.toLowerCase())}</span><button type="button" onClick={() => onChange({ steps: [newStep(idea)] })}>Use it</button></div>}
 
       <h2>Tied to</h2>
       {t.ties.map((tie) => {
@@ -136,19 +140,21 @@ const EXAMPLE = 'Pay the water bill Friday';
 export function AddSheet({ now, look, friends, inside, onAdd, onTalk, onClose }: { now: Date; look: GardenSettings['look']; friends: boolean; inside: HTMLElement | null; onAdd: (t: NewTask) => void; onTalk: () => void; onClose: () => void }) {
   const [text, setText] = useState(''), [picked, setPicked] = useState<AreaId[] | null>(null);
   const read = useMemo(() => readThought(text.trim() || EXAMPLE, now), [text, now]);
-  const day = read.date ? Math.round((fromKey(read.date).getTime() - lifeDay(now).getTime()) / 864e5) : null, areas = picked ?? read.areas;
+  const away = (key: string) => daysFrom(fromKey(key), lifeDay(now)), unclear = text.trim() ? read.unclear : null;
+  const day = read.date ? away(read.date) : null, areas = picked ?? read.areas;
   const touches = areas.map((area): Touch => ({ area, sure: true, why: '', takes: false }));
-  const add = () => { if (text.trim()) onAdd({ title: read.title, day, time: read.time, minutes: read.minutes, areas }); };
+  const add = (on = day) => { if (text.trim()) onAdd({ title: read.title, day: on, time: read.time, minutes: read.minutes, areas }); };
   return (
     <Sheet title="Add a task" middle autoFocus inside={inside} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); add(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (unclear) (e.currentTarget.querySelector('.which button') as HTMLElement)?.focus(); else add(); }}>
         <input type="text" className="big" aria-label="What is it?" placeholder={EXAMPLE} value={text} maxLength={300} autoComplete="off" autoFocus onChange={(e) => setText(e.target.value)} />
         <div className="prev" style={text.trim() ? undefined : { opacity: 0.55 }}>
           <Orb task={{ title: read.title, touches, steps: [] }} look={look} d={108} />
-          <div><b>{day == null ? 'No date' : sayDay(day, now)}{read.time ? ` at ${sayTime(read.time)}` : ''}</b>{read.minutes ? <><br />{sayLength(read.minutes)}</> : null}<br />{areas.length ? listOf(areas.map((a) => AREAS[a].name)) : 'Which part of life?'}</div>
+          <div><b>{unclear ? unclear.ask : day == null ? 'No date' : sayDay(day, now)}{!unclear && read.time ? ` at ${sayTime(read.time)}` : ''}</b>{read.minutes ? <><br />{sayLength(read.minutes)}</> : null}<br />{areas.length ? listOf(areas.map((a) => AREAS[a].name)) : 'Which part of life?'}</div>
         </div>
         {text.trim() && <div className="adds" role="group" aria-label="Parts of life">{AREA_IDS.map((a) => <button key={a} type="button" aria-pressed={areas.includes(a)} onClick={() => setPicked(areas.includes(a) ? areas.filter((x) => x !== a) : [...areas, a])}><Face area={a} friends={friends} />{AREAS[a].name}</button>)}</div>}
-        <div className="ends"><button type="submit" className="go" disabled={!text.trim()}>Add it</button><button type="button" onClick={onTalk}>Say it instead</button></div>
+        {unclear && <div className="ends which" role="group" aria-label={unclear.ask}>{unclear.days.map((key) => <button key={key} type="button" className="go" onClick={() => add(away(key))}>{sayExactDay(away(key), now)}</button>)}</div>}
+        <div className="ends">{!unclear && <button type="submit" className="go" disabled={!text.trim()}>Add it</button>}<button type="button" onClick={onTalk}>Say it instead</button></div>
       </form>
     </Sheet>
   );
@@ -169,10 +175,11 @@ export function SortSheet({ task, at, of, look, inside, onAnswer, onClose }: { t
   );
 }
 
-export function YoursSheet({ settings: s, onChange, canListen, helperNote, onFolds, onOldHome, inside, onClose }: { settings: GardenSettings; onChange: (next: Partial<GardenSettings>) => void; canListen: boolean; helperNote: string | null; onFolds: () => void; onOldHome: (() => void) | null; inside: HTMLElement | null; onClose: () => void }) {
+export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastChange, onUndo, onFolds, onOldHome, inside, onClose }: { settings: GardenSettings; /** The change undo would take back. */ lastChange: string | null; onUndo: () => void; onChange: (next: Partial<GardenSettings>) => void; canListen: boolean; helperNote: string | null; onFolds: () => void; onOldHome: (() => void) | null; inside: HTMLElement | null; onClose: () => void }) {
   return (
     <Sheet title="Make it yours" inside={inside} onClose={onClose}>
       <p>There’s no standard way to think, so nothing here is the right setting.</p>
+      {lastChange && <div className="idea"><span>Last change: {lastChange}</span><button type="button" onClick={onUndo}>Undo</button></div>}
       <h2>Look</h2>
       <div className="looks" role="group" aria-label="Look">
         {LOOK_IDS.map((k) => (

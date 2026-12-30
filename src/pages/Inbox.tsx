@@ -13,49 +13,6 @@ import { inboxClassifier } from '@/services/inboxClassifier';
 import { toast } from 'sonner';
 import { Bubble } from '@/types/bubble';
 
-// Mock data for demonstration
-const mockInboxItems: InboxItem[] = [
-  {
-    id: '1',
-    source: 'email',
-    subject: 'Reminder: Team meeting tomorrow',
-    snippet: 'Don\'t forget about our team standup meeting tomorrow at 10 AM in conference room B.',
-    fullContent: 'Hi team, this is a friendly reminder about our weekly standup meeting scheduled for tomorrow (Tuesday) at 10:00 AM in conference room B. Please come prepared with your updates.',
-    sender: 'manager@company.com',
-    receivedAt: new Date(Date.now() - 1000 * 60 * 30), // 30 minutes ago
-    suggestedType: 'ReminderNote',
-    suggestedHorizon: 'today',
-    suggestedTags: ['meeting', 'work', 'reminder'],
-    confidence: 0.85,
-    processed: false
-  },
-  {
-    id: '2',
-    source: 'sms',
-    snippet: 'Great news! Your application has been approved. Congratulations!',
-    fullContent: 'Great news! Your application has been approved. Congratulations! Please check your email for next steps.',
-    sender: '+1-555-0123',
-    receivedAt: new Date(Date.now() - 1000 * 60 * 60 * 2), // 2 hours ago
-    suggestedType: 'Joy',
-    suggestedTags: ['joy', 'success', 'application'],
-    confidence: 0.75,
-    processed: false
-  },
-  {
-    id: '3',
-    source: 'email',
-    subject: 'Grocery list idea',
-    snippet: 'I had an idea for organizing our weekly grocery shopping more efficiently...',
-    fullContent: 'I had an idea for organizing our weekly grocery shopping more efficiently. What if we use categories and batch similar items together?',
-    sender: 'spouse@example.com',
-    receivedAt: new Date(Date.now() - 1000 * 60 * 60 * 6), // 6 hours ago
-    suggestedType: 'Thought',
-    suggestedTags: ['idea', 'grocery', 'organization'],
-    confidence: 0.45,
-    processed: false
-  }
-];
-
 export default function Inbox() {
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [filteredItems, setFilteredItems] = useState<InboxItem[]>([]);
@@ -65,24 +22,8 @@ export default function Inbox() {
   
   const { addBubble, deleteBubble } = useBubbleStore();
 
-  useEffect(() => {
-    // Initialize classifier and load mock data
-    inboxClassifier.initialize();
-    
-    // Apply classification to mock items
-    const classifiedItems = mockInboxItems.map(item => {
-      const classification = inboxClassifier.classifyItem(item);
-      return {
-        ...item,
-        suggestedType: classification.type,
-        suggestedHorizon: classification.horizon,
-        suggestedTags: classification.tags,
-        confidence: classification.confidence
-      };
-    });
-    
-    setInboxItems(classifiedItems);
-  }, []);
+  // Nothing can deliver mail or messages here yet, so the list starts empty and stays honest.
+  useEffect(() => { void inboxClassifier.initialize(); }, []);
 
   useEffect(() => {
     let filtered = inboxItems.filter(item => !item.processed);
@@ -219,34 +160,18 @@ export default function Inbox() {
           </Badge>
         </div>
 
-        {/* Instructions Card */}
         {unprocessedCount === 0 && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Mail className="h-5 w-5" />
-                Forward Messages Here
+                Nothing here yet
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent>
               <p className="text-sm text-muted-foreground">
-                To add items to your inbox, forward emails or messages to your personal ingest address.
-                The system will automatically classify them and suggest the best bubble type and horizon.
+                Mail and messages can’t reach Mind Manual yet. When they can, they’ll wait here for you to look over first.
               </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div>
-                  <h4 className="font-medium mb-2">Email forwarding:</h4>
-                  <code className="block p-2 bg-muted rounded text-xs">
-                    your-id@bubbles.inbox.app
-                  </code>
-                </div>
-                <div>
-                  <h4 className="font-medium mb-2">SMS forwarding:</h4>
-                  <code className="block p-2 bg-muted rounded text-xs">
-                    Text to: (555) 123-BUBBLE
-                  </code>
-                </div>
-              </div>
             </CardContent>
           </Card>
         )}

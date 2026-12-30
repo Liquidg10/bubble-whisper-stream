@@ -39,6 +39,28 @@ describe('reading a thought', () => {
   });
 });
 
+describe('words that fit two days', () => {
+  const on = (said: string, at = now) => readThought(said, at).unclear;
+  it('asks which one', () => {
+    const monday = new Date(2026, 11, 21, 10, 0);
+    expect(on('lunch next friday', monday)).toEqual({ ask: 'Which Friday?', days: ['2026-12-25', '2027-01-01'] });
+    expect(on('call the bank friday')).toEqual({ ask: 'Which Friday?', days: ['2026-12-25', '2027-01-01'] });
+    expect(on('hike next weekend', monday)?.days).toEqual(['2026-12-26', '2027-01-02']);
+    expect(on('dentist tomorrow', new Date(2026, 11, 30, 0, 30))?.days).toEqual(['2026-12-30', '2026-12-31']);
+  });
+  it('does not ask when only one day fits', () => {
+    for (const said of ['call the bank monday', 'this friday lunch', 'next monday report', 'pay rent on the 1st', 'trash every friday', 'dentist tomorrow at 3pm', 'buy milk']) expect(on(said)).toBeNull();
+    expect(readThought('this friday lunch', now).date).toBe('2026-12-25');
+  });
+  it('keeps the local time', () => {
+    const at = new Date(2026, 11, 27, 9, 58);
+    expect(readThought('Finish the print draft tomorrow at 3pm', at)).toMatchObject({ title: 'Finish the print draft', date: '2026-12-28', time: '15:00' });
+    expect(readThought('Finish the print draft tomorrow at three', at)).toMatchObject({ title: 'Finish the print draft', date: '2026-12-28', time: '15:00' });
+    expect(readThought('call at half past two', at).time).toBe('14:30');
+    expect(readThought('look at three houses', at)).toMatchObject({ title: 'Look at three houses', time: null });
+  });
+});
+
 describe('splitting a run of things', () => {
   it('makes one task out of each', () => {
     expect(splitDump('call the dentist, pick up the dry cleaning, and email Sam')).toHaveLength(3);

@@ -10,6 +10,7 @@ import type { Task, TaskDomainLink, TaskRelationship, TimeHorizon } from '@/type
 import { bubbleToTask, mergeTaskIntoBubble, taskToBubble } from '@/adapters/taskAdapter';
 import { createConfirmedDomainLink, proposeLifeDomainLinks } from '@/domain/lifeDomains';
 import { createConfirmedTaskRelationship, isRelationshipTask, validateTaskRelationship } from '@/domain/taskRelationships';
+import { suggestBubbleSprouts } from '@/domain/bubbleGarden';
 import { getHorizon } from '@/lib/horizon';
 import { AREAS, areaOfDomain, type AreaId } from './areas';
 import { addDays, guessAreas, lifeDay, sayTime } from './thinking';
@@ -48,6 +49,8 @@ export interface GardenTask {
   steps: Step[];
   ties: Tie[];
   matters: boolean;
+  /** Kept at the top by the person, whatever its date. */
+  pinned: boolean;
   /** Not yet looked at in the quick sort. */
   unsorted: boolean;
   /** Belongs to a calendar event, so its day changes there. */
@@ -57,7 +60,7 @@ export interface GardenTask {
 }
 
 /** The garden's own small record, kept inside the bubble's metadata. */
-interface GardenNote { x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean }
+interface GardenNote { pin?: boolean; x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean }
 const noteOf = (task: Pick<Task, 'metadata'>): GardenNote => {
   const note = task.metadata?.garden as unknown;
   return note && typeof note === 'object' && !Array.isArray(note) ? note as GardenNote : {};
@@ -127,12 +130,16 @@ export function readGardenTask(bubble: Bubble, now: Date): GardenTask {
     steps: steps.filter((s) => s && typeof s.title === 'string').map((s) => ({ id: s.id, title: s.title, done: !!s.completed })),
     ties: [],
     matters: note.matters ?? (matrix?.importance ?? 0) >= 2,
+    pinned: !!note.pin,
     unsorted: !matrix && !date && !horizon,
     x: finite(note.x) ? Math.max(0, Math.min(1, note.x)) : restingX(bubble.id),
   };
 }
 
-const rank = (t: GardenTask) => (t.day != null ? Math.max(t.day, 0) * 10 : [4, 45, 160, 900][t.level]) - (t.matters ? 5 : 0) - (isStarted(t) ? 2 : 0);
+/** How high a task hangs in Bubbles. Atoms and the list always go by the date. */
+export const placeOf = (t: GardenTask): Level => (t.pinned ? 0 : t.level);
+// Something for today comes before something whose day has gone by, so a return never opens on old news.
+const rank = (t: GardenTask) => (t.pinned ? -1000 : 0) + (t.day != null ? Math.max(t.day, 0) * 10 + (t.day < 0 ? 1 : 0) : [4, 45, 160, 900][t.level]) - (t.matters ? 5 : 0) - (isStarted(t) ? 2 : 0);
 
 /** Every open task, soonest first, with the ties between them filled in both ways. */
 export function readGarden(bubbles: readonly Bubble[], now: Date): GardenTask[] {
@@ -154,6 +161,24 @@ export function readGarden(bubbles: readonly Bubble[], now: Date): GardenTask[] 
   return tasks.map((t, i) => [t, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([t]) => t);
 }
 
+export interface Finished { id: string; title: string; at: number }
+const LATELY = 7 * 864e5;
+/** What got done this week, newest first, so it can be brought back or simply seen. */
+export function readFinished(bubbles: readonly Bubble[], now: Date): Finished[] {
+  return bubbles.filter((b) => (b.completed || b.metadata?.canonicalTask?.completed) && b.type !== 'Mood' && b.type !== 'Memory')
+    .map((b) => ({ id: b.id, title: (b.content ?? '').split('\n')[0].trim() || 'Untitled', at: noteOf({ metadata: b.metadata as Task['metadata'] }).doneAt ?? b.updatedAt ?? 0 }))
+    .filter((d) => now.getTime() - d.at < LATELY).sort((a, b) => b.at - a.at).slice(0, 30);
+}
+
+/** One small way in, from the person's own notes or a pattern on this device. Nothing is sent anywhere. */
+export function firstStep(bubble: Bubble): string | null {
+  const [idea] = suggestBubbleSprouts(bubbleToTask(bubble), []);
+  if (!idea) return null;
+  if (idea.origin === 'notes') return idea.title;
+  const [step, name] = idea.title.split(' — ');
+  return name ? step : null;
+}
+
 export const areasOf = (t: GardenTask): AreaId[] => t.touches.map((x) => x.area);
 export const mainArea = (t: GardenTask): AreaId | null => t.touches[0]?.area ?? null;
 export const nextStep = (t: GardenTask): Step | null => t.steps.find((s) => !s.done) ?? null;
@@ -169,10 +194,23 @@ export function sayDay(day: number, now: Date, short = false): string {
   if (Math.abs(day) < 7) return (day < 0 ? 'Last ' : '') + date.toLocaleDateString('en-US', { weekday: short ? 'short' : 'long' });
   return date.toLocaleDateString('en-US', { ...(day > 0 && day < 14 && { weekday: 'short' }), month: 'short', day: 'numeric' });
 }
+/** A day with its date, for choosing between two that share a name. */
+export const sayExactDay = (day: number, now: Date) => `${day === 0 ? 'Today' : addDays(lifeDay(now), day).toLocaleDateString('en-US', { weekday: 'long' })}, ${addDays(lifeDay(now), day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 export function sayWhen(t: Pick<GardenTask, 'day' | 'time' | 'level'>, now: Date): string {
   if (t.day == null) return LEVELS[t.level];
   const day = sayDay(t.day, now);
   return (t.day < 0 ? `From ${day.replace(/^Y/, 'y').replace(/^L/, 'l')}` : day) + (t.time && t.day >= 0 ? ` at ${sayTime(t.time)}` : '');
+}
+/** Why a task is where it is, in words the person can check. */
+export function whyHere(t: GardenTask, now: Date): string {
+  const day = t.day == null ? '' : `${sayDay(t.day, now)}${t.time && t.day >= 0 ? ` at ${sayTime(t.time)}` : ''}`.replace(/^(T|L|Y)(?=oday|omorrow|ast|esterday)/, (c) => c.toLowerCase());
+  const also = [t.matters && 'it matters to you', isStarted(t) && 'you’ve started it'].filter(Boolean) as string[], and = also.length ? ` and ${listOf(also)}` : '';
+  if (t.pinned) return `You pinned it to the top${day ? `. It’s for ${day}` : ''}.`;
+  if (t.level === 3) return 'No date, so it rests at the bottom until you want it.';
+  if (t.day == null) return `You put it in ${LEVELS[t.level]}${and}.`;
+  if (t.day < 0) return `It was for ${day}, so it stays near the top.`;
+  if (t.level === 0) return `At the top because it’s for ${day}${and}.`;
+  return `It’s for ${day}${and}. It rises as the day gets closer.`;
 }
 export function sayLength(minutes: number | null): string {
   if (minutes == null) return '';
@@ -194,6 +232,7 @@ export interface Change {
   soon?: boolean;
   steps?: Step[];
   done?: boolean;
+  pin?: boolean;
 }
 export const newStep = (title: string): Step => ({ id: crypto.randomUUID(), title, done: false });
 
@@ -237,6 +276,7 @@ export function changeBubble(bubble: Bubble, change: Change, now: Date): Bubble 
       jot(task, { matters: change.matters });
       task.view = { ...task.view, matrix: { urgency, importance, quadrant: urgency >= 2 ? (importance >= 2 ? 1 : 3) : importance >= 2 ? 2 : 4 } };
     }
+    if (change.pin !== undefined) jot(task, { pin: change.pin || undefined });
     if (change.steps) task.metadata = { ...task.metadata, outliner: { ...task.metadata?.outliner, steps: change.steps.map((s) => ({ ...task.metadata?.outliner?.steps?.find((o) => o.id === s.id), id: s.id, title: s.title, completed: s.done })) } };
     if (change.done !== undefined) { task.completed = change.done; jot(task, { doneAt: change.done ? now.getTime() : undefined }); }
   });

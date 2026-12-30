@@ -83,6 +83,9 @@
 .mm-garden[data-screen=focus] .top nav, .mm-garden[data-screen=focus] .tools, .mm-garden[data-screen=focus] .acts { display: none; }
 .mm-garden .next { position: absolute; left: 50%; text-align: center; transform: translateX(-50%); width: min(440px,calc(100vw - 32px)); background: var(--plate); border-radius: var(--round); padding: 18px 20px 20px; }
 .mm-garden .next h1 { margin: 0; font-size: calc(clamp(26px,4.2vw,34px)*var(--fs)); line-height: 1.1; font-weight: 700; text-wrap: balance; }
+.mm-garden .next .hello { margin: 0 0 4px; color: var(--ink); font-weight: 700; text-wrap: balance; }
+.mm-garden .next .went { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.mm-garden .went button { min-height: 44px; padding: 0 6px; font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .mm-garden .next p { margin: 6px 0 14px; color: var(--soft); }
 .mm-garden .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .mm-garden .row button { min-height: 48px; padding: 0 20px; border-radius: var(--round); font-weight: 700; background: var(--plate2); }
@@ -224,6 +227,18 @@
 .mm-garden .layer.flatlayer { inset: 0; background-position: 50% 50%; }
 .mm-garden .orb.inpage { position: relative; margin: 0; transform: none; }
 .mm-garden .orb.core { z-index: 1; }
+/* A pin says the person put it there, not the date. */
+.mm-garden .orb .pin { position: absolute; top: -5px; left: calc(50% - 13px); width: 26px; height: 26px; display: grid; place-content: center; border-radius: 50%; background: var(--act); color: var(--acti); box-shadow: 0 0 0 2px var(--plate); animation: garden-bob var(--t,7s) ease-in-out infinite alternate; }
+.mm-garden[data-move="0"] .orb .pin { animation: none; }
+.mm-garden .pinit { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; }
+.mm-garden .pinit[aria-pressed=true] { background: var(--act); color: var(--acti); }
+.mm-garden .idea { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 8px 8px 8px 14px; border-radius: var(--round); background: var(--plate2); font-size: calc(15px*var(--fs)); }
+.mm-garden .idea button { flex: none; min-height: 44px; padding: 0 14px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.mm-garden .which { margin-top: 16px; }
+.mm-garden .which + .ends { margin-top: 8px; }
+.mm-garden .line.did { cursor: default; grid-template-columns: minmax(0,1fr) auto; }
+.mm-garden .line.did b { font-weight: 500; color: var(--soft); }
+
 /* The plain look has no pictures: a pale circle, and a ring once it's started. */
 .mm-garden .orb.flat i { border-radius: 50%; background: var(--c); }
 .mm-garden .orb.flat.lit i { box-shadow: inset 0 0 0 3px var(--ci); }

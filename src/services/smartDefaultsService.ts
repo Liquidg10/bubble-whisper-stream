@@ -5,6 +5,7 @@
  * to auto-populate Task fields with lightweight, explainable defaults.
  */
 
+import { fromKey, readThought } from '@/garden/thinking';
 import type { Task, TaskType, TaskTag } from '@/types/task';
 import type { ViewContext } from '@/views/sdk';
 import type { Domain } from '@/lib/classifyDomain';
@@ -150,9 +151,7 @@ function classifyDomainFromText(text: string): Domain {
  */
 function categorizeTimeFromText(text: string): { urgency: number; dueDate?: number } {
   const content = text.toLowerCase();
-  const now = Date.now();
   let urgency = 0.3; // Default low urgency
-  let dueDate: number | undefined;
 
   // High urgency indicators
   if (content.includes('urgent') || content.includes('asap') || content.includes('immediately') ||
@@ -166,20 +165,26 @@ function categorizeTimeFromText(text: string): { urgency: number; dueDate?: numb
   // Today indicators
   else if (content.includes('today') || content.includes('now')) {
     urgency = 0.8;
-    dueDate = now + (24 * 60 * 60 * 1000); // End of today
   }
   // Tomorrow indicators
   else if (content.includes('tomorrow')) {
     urgency = 0.6;
-    dueDate = now + (2 * 24 * 60 * 60 * 1000); // End of tomorrow
   }
   // This week indicators
   else if (content.includes('week') && !content.includes('next week')) {
     urgency = 0.5;
-    dueDate = now + (7 * 24 * 60 * 60 * 1000); // End of this week
   }
 
-  return { urgency, dueDate };
+  return { urgency, dueDate: dueFromWords(text) };
+}
+
+/** The day and local time someone wrote. Nothing when they gave none, or when it could be two days. */
+function dueFromWords(text: string): number | undefined {
+  const { date, time, unclear } = readThought(text);
+  if (!date || unclear) return undefined;
+  const due = fromKey(date), [hour, minute] = (time ?? '12:00').split(':').map(Number);
+  due.setHours(hour, minute);
+  return due.getTime();
 }
 
 /**
