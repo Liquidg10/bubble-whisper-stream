@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AREAS, AREA_IDS, atomSceneUrl, CREATURES, faceUrl, LOOKS, sceneUrl, type AreaId } from './areas';
+import { AREAS, AREA_IDS, atomSceneUrl, CREATURES, faceUrl, isArea, LOOKS, sceneUrl, type AreaId } from './areas';
 import type { Helper } from './helper';
 import { FRIEND_ORDER, frameOf, friendSpot, layBubbles, layLife } from './layout';
-import { areasOf, changeBubble, firstStep, isStarted, listOf, mainArea, newBubble, daysFrom, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
+import { areasOf, changeBubble, firstStep, isStarted, listOf, lookLike, mainArea, newBubble, daysFrom, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
 import { LookContext, startedWordOf } from './pieces';
 import { useGardenSettings, type GardenSettings } from './settings';
 import { AddSheet, FoldsSheet, MiddleSheet, SortSheet, TaskSheet, YoursSheet } from './sheets';
@@ -21,6 +21,8 @@ import { NAME } from './name';
 import { fromKey, lifeDay } from './thinking';
 import { readyIn } from './table';
 import { useMeetings, waitingIn, type Item } from './useMeetings';
+import { addPart, changeParts, lastPartsChange, namePart, takeOut, undoParts, useParts } from './parts';
+import { PartsSheet } from './PartsSheet';
 import { useReturn } from './useReturn';
 import { useTalk } from './useTalk';
 import { BubblesView, DaysView, FocusView, HomeView, ListView, OneAtomView, type Moved, type ViewProps } from './views';
@@ -38,7 +40,7 @@ const copyWords = async (words: string) => {
 };
 
 type Screen = 'home' | 'bubbles' | 'atoms' | 'focus' | 'meeting';
-type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'meeting' } | { kind: 'middle' } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
+type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'meeting' } | { kind: 'middle' } | { kind: 'parts'; at: AreaId | null } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
 const SORT_AT_ONCE = 5;
 const UNDONE: Record<Undone, string> = { back: 'Put back.', none: 'There’s nothing to put back.', changed: 'That one has changed since, so I left it alone.', failed: 'That didn’t save. Nothing changed, so try it again.' };
 /** A reload this soon after a change still offers to undo it. */
@@ -70,12 +72,13 @@ export interface GardenProps {
 
 export function Garden({ makeEar = browserEar, helper = null, still = false, onOldHome = null }: GardenProps) {
   const { tasks, finished, now, loading, change, undo, bubble, lastChange } = useGardenTasks();
+  const parts = useParts();
   const [back, settleIn] = useReturn(now);
   const [settings, setSettings] = useGardenSettings();
   const { W, H } = useSize();
   const [screen, setScreen] = useState<Screen>(() => screenOf(window.location.hash));
   const [shape, setShape] = useState<'soon' | 'days' | 'list'>('soon');
-  const [focus, setFocus] = useState<AreaId | null>(null);
+  const [picked, setFocus] = useState<AreaId | null>(null), focus = isArea(picked) ? picked : null;
   const [center, setCenter] = useState<string | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [skip, setSkip] = useState(0);
@@ -143,11 +146,13 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   }, [change, say]);
   const { meetings, reopen } = meets;
   const putBack = useCallback(async () => {
+    // Naming a part of life has its own way back. Whichever came last goes first.
+    if ((lastPartsChange()?.at ?? 0) > (lastChange?.at ?? 0)) return undoParts() ?? UNDONE.none;
     const had = meetings.flatMap((m) => m.items.flatMap((i) => (i.task && bubble(i.task) ? [i.task] : []))), how = UNDONE[await undo()];
     // A yes that was taken back waits in the meeting again.
     reopen(had.filter((id) => !bubble(id)));
     return how;
-  }, [undo, meetings, reopen, bubble]);
+  }, [undo, meetings, reopen, bubble, lastChange]);
   const edit = (id: string, how: Change, words: string | null = null, then?: () => void) => save((d) => { const b = d.get(id); if (b) d.put(changeBubble(b, how, new Date())); }, words, then, `${how.pin ? 'Pinned' : how.pin === false ? 'Unpinned' : 'Changed'} “${bubble(id)?.content?.split('\n')[0] ?? 'a task'}”.`);
   /** Where these are on the screen right now, so they can leave from there. The middle when they aren't. */
   const placesOf = (ids: string[]): From[] => ids.map((id) => {
@@ -221,6 +226,15 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     if (plan.end) { closeTalk(); return null; }
     if (plan.ops.some((o) => o.op === 'sort')) { closeTalk(); beginSort(); return null; }
     if (plan.ops.some((o) => o.op === 'meeting')) { if (!meets.waiting) { closeTalk(); openMeeting(); return null; } go('meeting'); return { say: 'Say yes, no, or whose it is.', undo: false }; }
+    if (plan.ops.some((o) => o.op === 'parts')) { closeTalk(); setOpen({ kind: 'parts', at: null }); return null; }
+    const part = plan.ops.find((o): o is Extract<Op, { op: 'part' }> => o.op === 'part');
+    if (part) {
+      const how = part.how === 'add' ? addPart(parts, part.name) : part.how === 'name' ? namePart(parts, part.area, part.name) : takeOut(parts, part.area);
+      if (!('next' in how)) return { say: how.say, undo: false };
+      changeParts(how.next, how.say); setCenter(null); setFocus(part.how === 'off' ? null : how.id); go('atoms');
+      const n = part.how === 'off' ? 0 : lookLike(own, how.id).length;
+      return { say: `${how.say}${n ? ` ${n === 1 ? 'One thing looks' : `${n} things look`} like it.` : ''}`, undo: true };
+    }
     const heard = plan.ops.find((o): o is Extract<Op, { op: 'meet' }> => o.op === 'meet');
     if (heard) return meetAloud(heard.answer, heard.who);
     if (plan.ops.some((o) => o.op === 'put-away')) { setReading(null); return { say: plan.say, undo: false }; }
@@ -369,7 +383,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
               onLine={(words) => { const r = readMeeting(`Next steps\n- ${words}`, { now: fromKey(meeting.date), me: settings.me || null, people: meeting.people }); meets.change(meeting.id, (m) => ({ ...m, people: [...new Set([...m.people, ...r.people])], items: [...m.items, ...r.items] })); }}
               onBring={() => setOpen({ kind: 'meeting' })} onSee={() => { go('bubbles'); setShape('list'); }}
               onCopy={(who) => void copyWords(partOf({ title: meeting.title, items: meeting.items.filter((i) => i.answer === 'yes') }, who, now)).then(() => say(`Copied. Paste it to ${who.split(' ')[0]} whenever you like.`), () => say('I couldn’t copy that here.'))} />
-          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={own} task={centered} onCenter={setCenter} /> : <LifeView tasks={own} done={today} F={F} look={settings.look} dark={settings.light === 'evening'} still={move === 0 || calm} talking={talking} middle={settings.middle} only={focus} touched={touched} onOnly={setFocus} onDone={(t) => finish(t, [])} onBack={(f) => void bringBack(f)} onClose={(id) => { last.current = id; setCenter(id); }} onMiddle={() => setOpen({ kind: 'middle' })} />)
+          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={own} task={centered} onCenter={setCenter} /> : <LifeView tasks={own} done={today} F={F} look={settings.look} dark={settings.light === 'evening'} still={move === 0 || calm} talking={talking} middle={settings.middle} only={focus} parts={parts} onParts={(at) => setOpen({ kind: 'parts', at })} touched={touched} onOnly={setFocus} onDone={(t) => finish(t, [])} onBack={(f) => void bringBack(f)} onClose={(id) => { last.current = id; setCenter(id); }} onMiddle={() => setOpen({ kind: 'middle' })} />)
           : !(shape === 'list' ? tasks.length + finished.length : own.length) ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
           : shape === 'list' ? <ListView {...view} tasks={tasks} finished={finished} still={move === 0} talking={talking} onDone={(t) => void finish(t)} onBack={(f) => void bringBack(f)} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
       </main>
@@ -390,12 +404,13 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
         onTouch={(a, to) => void save((d) => { const b = d.get(openTask.id); if (b) d.put(touchBubble(b, a, to)); }, null)}
         onUntie={(link, owner) => void save((d) => { const b = d.get(owner); if (b) d.put(untieBubble(b, link)); }, null)}
         onTie={(id) => void save((d) => { const a = d.get(openTask.id), b = d.get(id), tied = a && b && tieBubbles(a, b, d.all(), ''); if (tied) d.put(tied); else say('Those two can’t be tied together.'); }, null)}
-        onRead={() => { setOpen(null); setReading({ kind: 'task', id: openTask.id }); }} onDone={() => void finish(openTask)} onRemove={() => void remove(openTask)} onAtom={() => { setCenter(openTask.id); setFocus(null); go('atoms'); }} onOpen={(id) => setOpen({ kind: 'task', id })} />}
+        onRead={() => { setOpen(null); setReading({ kind: 'task', id: openTask.id }); }} onDone={() => void finish(openTask)} onRemove={() => void remove(openTask)} onParts={() => setOpen({ kind: 'parts', at: null })} onAtom={() => { setCenter(openTask.id); setFocus(null); go('atoms'); }} onOpen={(id) => setOpen({ kind: 'task', id })} />}
       {open?.kind === 'add' && <AddSheet now={now} look={settings.look} friends={friends} inside={root} onAdd={(t) => { setOpen(null); void add(t); }} onTalk={startTalk} onClose={() => setOpen(null)} />}
       {open?.kind === 'meeting' && <MeetingSheet now={now} me={settings.me} inside={root} onClose={() => setOpen(null)} onUse={(r, me) => { if (me) setSettings({ me }); meets.add(r); setAtLine(r.items[0].id); setOpen(null); go('meeting'); }} />}
       {sorting && open?.kind === 'sort' && <SortSheet key={sorting.id} task={sorting} at={open.at + 1} of={open.ids.length} look={settings.look} inside={root} onAnswer={(m, s) => void sortOne(sorting.id, m, s)} onClose={() => setOpen(null)} />}
-      {open?.kind === 'yours' && <YoursSheet lastChange={lastChange?.words ?? null} onUndo={() => void putBack().then((t) => { setOpen(null); say(t); })} settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
-      {open?.kind === 'middle' && <MiddleSheet value={settings.middle} inside={root} onSave={(middle) => { setSettings({ middle }); setOpen(null); }} onClose={() => setOpen(null)} />}
+      {open?.kind === 'yours' && <YoursSheet onParts={() => setOpen({ kind: 'parts', at: null })} lastChange={((lastPartsChange()?.at ?? 0) > (lastChange?.at ?? 0) ? lastPartsChange() : lastChange)?.words ?? null} onUndo={() => void putBack().then((t) => { setOpen(null); say(t); })} settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
+      {open?.kind === 'middle' && <MiddleSheet onParts={() => setOpen({ kind: 'parts', at: null })} value={settings.middle} inside={root} onSave={(middle) => { setSettings({ middle }); setOpen(null); }} onClose={() => setOpen(null)} />}
+      {open?.kind === 'parts' && <PartsSheet onUndo={putBack} tasks={own} inside={root} at={open.at} onClose={() => setOpen(null)} onTie={(ids, a) => save((d) => { for (const id of ids) { const b = d.get(id); if (b) d.put(touchBubble(b, a, { on: true })); } }, `${ids.length === 1 ? 'One thing feeds' : `${ids.length} things feed`} ${AREAS[a].name} now.`)} />}
       {open?.kind === 'folds' && <FoldsSheet inside={root} onClose={() => setOpen(null)} />}
     </div>
     </LookContext.Provider>

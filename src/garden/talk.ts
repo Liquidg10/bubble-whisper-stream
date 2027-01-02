@@ -5,9 +5,10 @@
  * helper if the person has said yes to that, and its answer is checked against what is
  * really there before anything moves.
  */
-import { AREAS, AREA_IDS, CREATURES, isArea, type AreaId, type LookId } from './areas';
+import { AREAS, AREA_IDS, CREATURES, type AreaId, type LookId } from './areas';
 import { areasOf, daysFrom, inOrder, isPersonal, isStarted, listOf, nextStep, sayDay, sayExactDay, stepsDone, whyHere, type GardenTask } from './model';
 import { fromKey, lifeDay, readThought, sayTime, splitDump } from './thinking';
+import { readWords } from './words';
 
 export type View = 'home' | 'bubbles' | 'atoms' | 'list' | 'days';
 export type Op =
@@ -23,6 +24,7 @@ export type Op =
   | { op: 'set'; key: 'look'; value: LookId }
   | { op: 'set'; key: 'friends'; value: boolean }
   | { op: 'set'; key: 'move'; value: 0 | 1 | 2 }
+  | { op: 'parts' } | { op: 'part'; how: 'add'; name: string } | { op: 'part'; how: 'name'; area: AreaId; name: string } | { op: 'part'; how: 'off'; area: AreaId }
   | { op: 'meeting' } | { op: 'meet'; answer: 'yes' | 'no' | 'all'; who?: string }
   | { op: 'undo' } | { op: 'sort' } | { op: 'mail' } | { op: 'put-away' };
 export interface Plan {
@@ -76,6 +78,8 @@ const SETS: [RegExp, Extract<Op, { op: 'set' }>, string][] = [
 const COUNTING = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const NUM = ['Nothing', 'One thing', 'Two things', 'Three things', 'Four things', 'Five things', 'Six things', 'Seven things', 'Eight things'];
 const count = (n: number) => NUM[n] ?? `${n} things`;
+/** The part of life a phrase names, in the person's own words for it. */
+const areaCalled = (said: string): AreaId | null => { const x = said.replace(/[’']/g, '').trim(); return AREA_IDS.find((a) => readWords(AREAS[a].name) === x) ?? null; };
 const areaNames = (t: GardenTask, sureOnly = false) => t.touches.filter((x) => x.sure || !sureOnly).map((x) => AREAS[x.area].name.toLowerCase());
 
 /** What to say when a task is finished. Only parts of life the person confirmed are named. */
@@ -140,6 +144,10 @@ function oneHere(raw: string, c: Scene): Plan | null {
     if ((m[1] && !rest) || /^(?:add it|do it|push it|keep it|sounds (?:good|right)|right|go ahead)$/.test(rest)) return act('', { op: 'meet', answer: 'yes' });
   }
   if (/^(?:bring in|add|start|open|show|show me|go through|go over|read|do|pull up|let's do|let's go through|what came out of|what's left from)(?: (?:a|the|my|that|this|some|another|last))* meetings?(?:'s)?(?: (?:notes?|assignments?|transcript|stuff|items))?$|^(?:the )?meeting (?:assignments|notes)$/.test(s)) return act('', { op: 'meeting' });
+  if (/^(?:(?:show|open|change|edit|name|rename|what are|let me (?:name|change))(?: me)? (?:my|the)(?: own)? (?:parts|areas)(?: of (?:my )?life)?|name my own)$/.test(s)) return act('', { op: 'parts' });
+  if ((m = s.match(/^(?:add|make|create|start)(?: me)?(?: a| another| one more)?(?: new)? (?:part|area) (?:of (?:my )?life )?(?:called |named )(.+)$/) ?? s.match(/^(?:add|make|create)(?: a| another)?(?: new)? (?:part|area) of (?:my )?life[,:]? (.+)$/) ?? s.match(/^(?:add|make) (.+?) (?:as )?(?:a|another|its own)(?: new)? (?:part|area) of (?:my )?life$/))) return act('', { op: 'part', how: 'add', name: m[1] });
+  if ((m = s.match(/^(?:rename|change the name of) (?:the |my )?(.+?)(?: (?:part|area))? (?:to|as) (.+)$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'name', area, name: m[2] }); }
+  if ((m = s.match(/^(?:take|put|leave) (?:the )?(.+?) (?:out of|off|away from) (?:my|the) (?:life|parts(?: of (?:my )?life)?)$/) ?? s.match(/^(?:remove|delete|take out|put away|get rid of) (?:the |my )?(.+?) (?:part|area)(?: of (?:my )?life)?$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'off', area }); }
   if (/^(what'?s next|what next|what now|what (should|do) i do( now| next| first)?|where (do|should) i start|give me (one|a) (thing|task)|what matters( most)?( now)?|just one thing|i'm (stuck|overwhelmed))$/.test(s)) {
     const t = c.tasks.find((x) => !x.who), step = t && nextStep(t);
     return t ? act(`${t.title}.${step ? ` Start with “${step.title}”.` : ''}`, { op: 'home', id: t.id }) : act('Nothing needs you right now.', { op: 'show', view: 'home' });
@@ -180,7 +188,7 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if (/^(bring back|show( me)?|where are) (the )?(creatures|monsters|friends|little guys|characters)$/.test(s)) return act('Here they are.', { op: 'set', key: 'friends', value: true });
   if (/^(stop moving|stop the (movement|motion|moving)|hold still|keep still|no (movement|motion))$/.test(s)) return act('Everything holds still.', { op: 'set', key: 'move', value: 0 });
   if ((m = s.match(/^(?:show(?: me)?|open|go to|go|take me to|take me|see|let me see|switch to)(?: the| my)? (.+)$/))) {
-    const said = m[1], area = AREA_IDS.find((a) => new RegExp(`^${AREAS[a].name.toLowerCase()}${a === 'home' ? '' : '('} ?(stuff|things|tasks)${a === 'home' ? '' : ')?'}$`).test(said));
+    const said = m[1], stuff = / (?:stuff|things|tasks)$/.test(said), called = areaCalled(said.replace(/ (?:stuff|things|tasks)$/, '')), area = called && (stuff || called !== 'home' || AREAS[called].name !== 'Home') ? called : null;
     if (area) return act(`Everything that touches ${AREAS[area].name.toLowerCase()}.`, { op: 'show', view: 'atoms', area });
     for (const [r, view] of VIEWS) if (r.test(said) && words(said).length < 5) return act('', { op: 'show', view });
     const t = match(said, c.tasks);
@@ -272,18 +280,18 @@ const nick = (tasks: GardenTask[], id: string | null) => { const i = tasks.findI
 export function helperPrompt(said: string, c: Scene, history: { said: string; say: string }[]): string {
   const day = (n: number) => { const d = lifeDay(c.now); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }); };
   const days = Array.from({ length: 15 }, (_, i) => `${i}=${i ? '' : 'today '}${day(i)}`).join(', ');
-  const tasks = c.tasks.slice(0, MOST).map((t, i) => ({ id: `t${i + 1}`, title: t.title.slice(0, 80), day: t.day, ...(t.minutes && { min: t.minutes }), areas: areasOf(t), ...(t.steps.length && { steps: t.steps.map((s) => s.title.slice(0, 60)), stepsDone: stepsDone(t) }), ...(t.matters && { matters: true }) }));
+  const tasks = c.tasks.slice(0, MOST).map((t, i) => ({ id: `t${i + 1}`, title: t.title.slice(0, 80), day: t.day, ...(t.minutes && { min: t.minutes }), areas: areasOf(t).map(calls), ...(t.steps.length && { steps: t.steps.map((s) => s.title.slice(0, 60)), stepsDone: stepsDone(t) }), ...(t.matters && { matters: true }) }));
   const last = nick(c.tasks, c.last), center = nick(c.tasks, c.center);
   return `You are the ears of a calm task app. Someone talks, often in a rush, out of order, and changing their mind halfway. Work out what they want done to their tasks and answer with one line of compact JSON only, no code fence.
 
 Days are numbers counted from today: ${days}. Further days keep counting. null means no date.
-Parts of life: ${AREA_IDS.join(', ')}.
+Parts of their life, by the names they gave them: ${JSON.stringify(AREA_IDS.map(calls))}.
 Their tasks now: ${JSON.stringify(tasks)}
 They are looking at: ${c.looking}${center ? `, with ${center} in the middle` : ''}${last ? `. The task last talked about ("it"): ${last}` : ''}
 ${history.length ? `Just before: ${JSON.stringify(history.slice(-3))}\n` : ''}
 Answer: {"say": string, "ops": [op, ...]}
 Each op is one of:
-{"op":"add","title","day","time":"HH:MM" only if they gave a clock time,"min","areas":[1 to 3],"touches":{area: what finishing it does for that part of life, under 7 words},"steps":[0 to 3 tiny first actions],"links":[[existing task id, how the two affect each other, under 7 words]]}
+{"op":"add","title","day","time":"HH:MM" only if they gave a clock time,"min","areas":[1 to 3 of the parts above],"touches":{area: what finishing it does for that part of life, under 7 words},"steps":[0 to 3 tiny first actions],"links":[[existing task id, how the two affect each other, under 7 words]]}
 {"op":"move","id","day","time":optional}  {"op":"done","id"}  {"op":"start","id"}  {"op":"steps","id","done": how many steps are finished in total}  {"op":"matters","id","yes":true|false} marks it red because it needs more attention  {"op":"working","id","yes":true|false} whether they are in the middle of it now  {"op":"read","id"} holds its notes up on the screen to read  {"op":"pin","id","yes":true|false} keeps one task at the top  {"op":"change","id","title":optional,"min":optional,"areas":optional}  {"op":"remove","id"}
 {"op":"link","id","to","why"}  {"op":"atom","id"} shows what one task touches  {"op":"home","id"} offers one task to do now
 {"op":"show","view":"home|bubbles|atoms|list|days","area":optional}
@@ -310,7 +318,10 @@ const text = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/
 const clock = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? { time: v } : {});
 const dayNo = (v: unknown) => (v === null ? null : typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(400, Math.round(v))) : undefined);
 const mins = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(5, Math.min(600, Math.round(v))) : null);
-const areaList = (v: unknown): AreaId[] => (Array.isArray(v) ? [...new Set(v.filter(isArea))].slice(0, 3) : []);
+/** The helper hears and says the names, never the ids behind them. */
+const calls = (a: AreaId) => AREAS[a].name.toLowerCase();
+const areaSaid = (v: unknown): AreaId | null => (typeof v === 'string' ? AREA_IDS.find((a) => calls(a) === v.toLowerCase().trim()) ?? null : null);
+const areaList = (v: unknown): AreaId[] => (Array.isArray(v) ? [...new Set(v.flatMap((x) => areaSaid(x) ?? []))].slice(0, 3) : []);
 
 /** Nothing from the helper is used until it has been checked against what is really there. */
 export function checkAnswer(answer: string, c: Scene): Plan | null {
@@ -328,13 +339,13 @@ export function checkAnswer(answer: string, c: Scene): Plan | null {
       if (!title) continue;
       ops.push({
         op: 'add', title, day: day ?? null, ...when, minutes: mins(o.min), areas,
-        touches: Object.fromEntries(areas.map((x) => [x, text(touches[x], 60)])),
+        touches: Object.fromEntries(areas.map((x) => [x, text(Object.entries(touches).find(([k]) => areaSaid(k) === x)?.[1], 60)])),
         steps: (Array.isArray(o.steps) ? o.steps : []).map((x) => text(x, 60)).filter(Boolean).slice(0, 4),
         ties: (Array.isArray(o.links) ? o.links : []).flatMap((l) => { const to = Array.isArray(l) ? real(l[0]) : null, why = to && text(l[1], 60); return why ? [{ id: to.id, why }] : []; }).slice(0, 3),
       });
     } else if (o.op === 'show') {
       const view = (['home', 'bubbles', 'atoms', 'list', 'days'] as const).find((v) => v === o.view);
-      if (view) ops.push({ op: 'show', view, ...(isArea(o.area) && { area: o.area }) });
+      if (view) ops.push({ op: 'show', view, ...(areaSaid(o.area) && { area: areaSaid(o.area) }) });
     } else if (!t) continue;
     else if (o.op === 'move') { if (t.fixed) fixed = t; else if (day !== undefined) ops.push({ op: 'move', id: t.id, day, ...when }); }
     else if (o.op === 'steps') { if (typeof o.done === 'number' && Number.isFinite(o.done)) ops.push({ op: 'steps', id: t.id, done: Math.max(0, Math.round(o.done)) }); }

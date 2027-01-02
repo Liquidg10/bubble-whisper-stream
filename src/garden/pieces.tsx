@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { AREAS, faceUrl, orbUrl, type AreaId, type LookId } from './areas';
+import { AREAS, ballUrl, COLORS, faceUrl, orbUrl, type AreaId, type ColorId, type LookId } from './areas';
 import { isStarted, mainArea, sayLength, sayWhen, type GardenTask } from './model';
 
 const GRAY = ['#dcd9d0', '#6f6a60'] as const;
@@ -58,6 +58,12 @@ export function Face({ area, friends, className }: { area: AreaId; friends: bool
   const src = orbUrl(useContext(LookContext), area, false);
   if (friends || src) return <img alt="" className={`${friends ? '' : 'ball'} ${className ?? ''}`} src={friends ? faceUrl(area) : src} />;
   return <u className={className} style={{ background: AREAS[area].tint[0], border: `3px solid ${AREAS[area].tint[1]}` }} />;
+}
+
+/** A color the way the atoms wear it. */
+export function Ball({ color }: { color: ColorId }) {
+  const src = ballUrl(useContext(LookContext), color);
+  return src ? <img alt="" src={src} /> : <u style={{ background: COLORS[color].tint[0], border: `3px solid ${COLORS[color].tint[1]}` }} />;
 }
 
 /** A row of choices where one is on. */

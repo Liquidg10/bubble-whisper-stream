@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AREAS, grainUrl, type AreaId, type LookId } from './areas';
-import { AROUND, Atoms, atomSize, seatOf, TINT, type Atom } from './atoms';
+import { AREAS, AREA_IDS, grainUrl, type AreaId, type LookId } from './areas';
+import { Atoms, atomSize, packed, seatOf, tintOf, type Atom } from './atoms';
 import { layLife, type Frame } from './layout';
+import type { Parts } from './parts';
 import { areasOf, listOf, type Finished, type GardenTask } from './model';
 
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
@@ -11,12 +12,12 @@ const named = (its: readonly AreaId[]) => listOf(its.map((a) => AREAS[a].name.to
 interface LifeProps {
   tasks: GardenTask[]; /** What got done today. */ done: Finished[]; F: Frame; look: LookId; dark: boolean; still: boolean; talking: boolean;
   /** What it's all for, in their own words. */
-  middle: string; only: AreaId | null; touched: Map<string, number>;
-  onOnly: (a: AreaId | null) => void; onDone: (t: GardenTask) => Promise<unknown> | void; onBack: (f: Finished) => void; onClose: (id: string) => void; onMiddle: () => void;
+  middle: string; /** The parts in use. A new set builds new atoms. */ parts: Parts; only: AreaId | null; touched: Map<string, number>;
+  onOnly: (a: AreaId | null) => void; onDone: (t: GardenTask) => Promise<unknown> | void; onBack: (f: Finished) => void; onClose: (id: string) => void; onMiddle: () => void; onParts: (at: AreaId | null) => void;
 }
 
 /** The colored list, and every part of life as an atom. Strike something off and it goes round each part it feeds. */
-export function LifeView({ tasks, done, F, look, dark, still, talking, middle, only, touched, onOnly, onDone, onBack, onClose, onMiddle }: LifeProps) {
+export function LifeView({ tasks, done, F, look, dark, still, talking, middle, parts, only, touched, onOnly, onDone, onBack, onClose, onMiddle, onParts }: LifeProps) {
   const open = useMemo(() => (only ? tasks.filter((t) => areasOf(t).includes(only)) : tasks), [tasks, only]), over = done.length > 0 && !tasks.some((t) => t.level === 0);
   const at = useMemo(() => layLife(F, open.length + Math.min(2, done.length)), [F, open.length, done.length]);
   const [order, setOrder] = useState<string[]>([]), [cur, setCur] = useState<string | null>(null), [just, setJust] = useState<Finished['areas'] | null>(null);
@@ -41,17 +42,17 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, o
     const r = box.current?.querySelector(`.strike[data-task="${CSS.escape(id)}"]`)?.getBoundingClientRect(), b = box.current?.getBoundingClientRect();
     return r && b ? { x: r.x - b.x + r.width / 2, y: r.y - b.y + r.height / 2, w: r.width, top: r.y - b.y, right: r.right - b.x } : null;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const a = (atoms.current = new Atoms(canvas.current, (who, x, y) => {
       const el = spots.current[who];
       if (el) el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     }));
     return () => a.stop();
-  }, []);
+  }, [parts]);
   useLayoutEffect(() => {
     const line = task && placeOfRow(task.id);
     atoms.current?.set({ frame: at, look, dark, still, finished: done, feeds, from: line ? (at.down ? [line.x, line.top] : [line.right + 12, line.y]) : null, down: at.down, only, over: over && !task && !only }, placeOfRow);
-  }, [at, look, dark, still, done, feeds, task, only, over, placeOfRow, key]);
+  }, [at, look, dark, still, done, feeds, task, only, over, placeOfRow, key, parts]);
 
   // With nothing touched yet, the first line shows what it's about.
   const first = shownOpen[0]?.id, quiet = !cur && !only && !over && !talking;
@@ -68,9 +69,9 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, o
     if (hand.current !== 'touch' || e.detail === 0 || mine.current === t.id) { void strike(t); return; }
     mine.current = t.id; setCur(t.id);
   };
-  const count = (a: AreaId) => done.filter((f) => f.areas.includes(a)).length, top = AROUND.map((a) => [count(a), a] as const).sort((p, q) => q[0] - p[0])[0];
-  const z = at.z, type = at.down ? 1.16 : 1, sub = times(done.length) && `${times(done.length)} today`;
-  const words = task ? <><b>{task.title}</b> {feeds.length ? `feeds ${named(feeds)}.` : 'isn’t tied to a part of life yet.'} {hand.current === 'touch' ? 'Tap it again to strike it off.' : 'Press it to strike it off.'}</>
+  const count = (a: AreaId) => done.filter((f) => f.areas.includes(a)).length, top = AREA_IDS.map((a) => [count(a), a] as const).sort((p, q) => q[0] - p[0])[0];
+  const few = packed(), z = at.z, type = at.down ? 1.16 : 1, sub = times(done.length) && `${times(done.length)} today`;
+  const words = task ? <><b>{task.title}</b> {feeds.length ? `feeds ${named(feeds)}.` : task.others.length ? `is tied to ${listOf(task.others)}, which isn’t up here.` : 'isn’t tied to a part of life yet.'} {hand.current === 'touch' ? 'Tap it again to strike it off.' : 'Press it to strike it off.'}</>
     : only ? <><b>{AREAS[only].name}:</b> {open.length ? `${COUNT[open.length]?.toLowerCase() ?? open.length} ${open.length === 1 ? 'thing feeds' : 'things feed'} it.` : 'nothing right now.'}</>
     : over ? <><b>That’s today done.</b>{top[0] ? ` Most of it went to ${AREAS[top[1]].name.toLowerCase()}.` : ''}</>
     : just ? <><b>Struck off.</b> {just.length ? `Now it’s going round ${named(just)}.` : 'One less thing.'}</>
@@ -80,20 +81,21 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, o
     <div ref={box} className={`life ${at.down ? 'down' : ''}`} style={{ '--z': z, '--rh': `${at.rowH}px` } as React.CSSProperties}>
       <canvas ref={canvas} aria-hidden="true" />
       <div role="group" aria-label="Parts of your life">
-        {(['middle', ...AROUND] as Atom[]).map((a) => {
-          const [x, y] = seatOf(a, at), n = a === 'middle' ? 0 : count(a), name = a === 'middle' ? middle || 'You' : AREAS[a].name, d = Math.max(44, atomSize(a, z)), fit = a === 'middle' ? Math.min(38 * z, d * 1.5 / Math.max(6, ...name.split(' ').map((w) => w.length))) * (name.length > 14 ? 0.85 : 1) : 28 * z * type;
+        {(['middle', ...AREA_IDS] as Atom[]).map((a) => {
+          const [x, y] = seatOf(a, at), n = a === 'middle' ? 0 : count(a), name = a === 'middle' ? middle || 'You' : AREAS[a].name, d = Math.max(44, atomSize(a, z)), fit = a === 'middle' ? Math.min(38 * z, d * 1.5 / Math.max(6, ...name.split(' ').map((w) => w.length))) * (name.length > 14 ? 0.85 : 1) : Math.min(28 * z * type * few, d * 1.5 / Math.max(5, ...name.split(' ').map((w) => w.length))), tag = a !== 'middle' && Math.max(...name.split(' ').map((w) => w.length)) * Math.max(12, fit) * 0.56 > d * 0.94;
           return (
             <button key={a} ref={(el) => { spots.current[a] = el ?? undefined; }} type="button" className={`atom ${a === 'middle' ? 'midst' : ''}`} style={{ width: d, height: d, transform: `translate(-50%,-50%) translate(${x}px,${y}px)`, '--f': `${Math.max(12, fit).toFixed(1)}px` } as React.CSSProperties}
               aria-pressed={a === 'middle' ? undefined : only === a} aria-label={a === 'middle' ? `${name}${sub ? `. ${sub}` : ''}. Change what’s in the middle` : `${name}${n ? `, ${n} done today` : ''}`} onClick={() => (a === 'middle' ? onMiddle() : onOnly(only === a ? null : a))}>
-              <b>{name}</b>{a === 'middle' ? sub && <span>{sub}</span> : n > 0 && <i>{n}</i>}
+              <b className={tag ? 'tagged' : undefined}>{name}</b>{a === 'middle' ? sub && <span>{sub}</span> : n > 0 && <i>{n}</i>}
             </button>
           );
         })}
       </div>
       {task?.touches.map((t) => {
-        const [x, y] = seatOf(t.area, at), text = t.sure ? t.why && `${t.takes ? 'Takes: ' : ''}${t.why}` : 'Maybe', w = at.down ? Math.min(150, F.W * 0.37) : Math.max(150, 224 * z), low = y > at.C[1] + 20, out = low ? Math.sign(x - at.C[0]) * w * 0.24 : 0, up = low && !at.down && y + 62 * z + 66 > F.H - 84 && Math.abs(x + out - F.W / 2) < w / 2 + 200;
-        return text && <div key={`${task.id} ${t.area}`} className="because" style={{ width: w, left: Math.max(6, Math.min(F.W - w - 6, x - w / 2 + out)), top: up ? y - 62 * z - 4 : y + 62 * z + 4, translate: up ? '0 -100%' : undefined, '--c': TINT[t.area] } as React.CSSProperties}>{text}</div>;
+        const [x, y] = seatOf(t.area, at), text = t.sure ? t.why && `${t.takes ? 'Takes: ' : ''}${t.why}` : 'Maybe', w = at.down ? Math.min(150, F.W * 0.37) : Math.max(150, 224 * z), low = y > at.C[1] + 20, out = low ? Math.sign(x - at.C[0]) * w * 0.24 : 0, up = low && !at.down && y + 62 * z * few + 66 > F.H - 150 && Math.abs(x + out - F.W / 2) < w / 2 + 200;
+        return text && <div key={`${task.id} ${t.area}`} className="because" style={{ width: w, left: Math.max(6, Math.min(F.W - w - 6, x - w / 2 + out)), top: up ? y - 62 * z * few - 4 : y + 62 * z * few + 4, translate: up ? '0 -100%' : undefined, '--c': tintOf(t.area) } as React.CSSProperties}>{text}</div>;
       })}
+      {!(talking && at.down) && <button type="button" className="namer" onClick={() => onParts(null)} aria-label="Name your parts of life"><span className="wide">Name your parts</span><span className="slim">Parts</span></button>}
       <div className="todo" role="group" aria-label={only ? `What feeds ${AREAS[only].name.toLowerCase()}` : 'Things to do'} style={at.list}>
         {rows.map(({ id, t, f }, i) => {
           const its = t ? areasOf(t) : f.areas, title = t?.title ?? f.title, size = Math.max(14, Math.min(at.rowH * 0.44, (at.rowW - 30 - (t?.matters ? 20 : 0)) / (title.length * 0.54)));
@@ -102,11 +104,11 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, o
               <button type="button" className="strike" data-task={id} aria-pressed={!!f} aria-label={f ? `${title}. Struck off. Bring it back` : `${title}. ${its.length ? `Feeds ${named(its)}. ` : ''}Strike it off`}
                 onPointerDown={(e) => { hand.current = e.pointerType; }} onPointerEnter={(e) => { if (e.pointerType === 'mouse' && t) { hand.current = 'mouse'; setCur(id); } }} onFocus={(e) => { if (t && e.currentTarget.matches(':focus-visible')) setCur(id); }}
                 onClick={(e) => (t ? press(e, t) : onBack(f))}>
-                <span className="cols" aria-hidden="true">{its.map((a) => <i key={a} style={{ '--c': TINT[a] } as React.CSSProperties} />)}{look === 'paper' && <u style={{ backgroundImage: `url(${grainUrl()})` }} />}</span>
+                <span className="cols" aria-hidden="true">{its.map((a) => <i key={a} style={{ '--c': tintOf(a) } as React.CSSProperties} />)}{look === 'paper' && <u style={{ backgroundImage: `url(${grainUrl()})` }} />}</span>
                 <span className="nm" style={{ fontSize: `${size.toFixed(1)}px` }}>{title}</span>
                 {t?.matters && <span className="seal" aria-hidden="true" />}
                 <svg viewBox="0 0 440 90" preserveAspectRatio="none" aria-hidden="true">
-                  <defs><linearGradient id={`strike-${i}`}>{(its.length ? its.map((a) => TINT[a]) : ['#8b8f8a']).flatMap((c, j, all) => [<stop key={`${j}a`} offset={(j + 0.2) / all.length} stopColor={c} />, <stop key={`${j}b`} offset={(j + 0.8) / all.length} stopColor={c} />])}</linearGradient></defs>
+                  <defs><linearGradient id={`strike-${i}`}>{(its.length ? its.map((a) => tintOf(a)) : ['#8b8f8a']).flatMap((c, j, all) => [<stop key={`${j}a`} offset={(j + 0.2) / all.length} stopColor={c} />, <stop key={`${j}b`} offset={(j + 0.8) / all.length} stopColor={c} />])}</linearGradient></defs>
                   <path className="sh" pathLength={1} d={`M10 ${50 + i % 3}C120 ${38 + (i % 2) * 8} 210 ${56 - (i % 3) * 4} 430 ${42 + (i % 2) * 6}`} /><path pathLength={1} stroke={`url(#strike-${i})`} d={`M10 ${50 + i % 3}C120 ${38 + (i % 2) * 8} 210 ${56 - (i % 3) * 4} 430 ${42 + (i % 2) * 6}`} />
                 </svg>
               </button>
@@ -114,7 +116,7 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, o
             </div>
           );
         })}
-        {!(talking && at.down) && <div className="cap"><p>{words}</p>{(more > 0 || only) && <div>{only && <button type="button" onClick={() => onOnly(null)}>Show everything</button>}{more > 0 && <button type="button" onClick={() => { const now = new Set(rows.map((r) => r.id)); setCur(null); setOrder([...open.filter((t) => !now.has(t.id)), ...open.filter((t) => now.has(t.id))].map((t) => t.id)); }}>See {more} more</button>}</div>}</div>}
+        {!(talking && at.down) && <div className="cap"><p>{words}</p>{(more > 0 || only) && <div>{only && <><button type="button" onClick={() => onOnly(null)}>Show everything</button><button type="button" onClick={() => onParts(only)}>Change {AREAS[only].name}</button></>}{more > 0 && <button type="button" onClick={() => { const now = new Set(rows.map((r) => r.id)); setCur(null); setOrder([...open.filter((t) => !now.has(t.id)), ...open.filter((t) => now.has(t.id))].map((t) => t.id)); }}>See {more} more</button>}</div>}</div>}
       </div>
     </div>
   );

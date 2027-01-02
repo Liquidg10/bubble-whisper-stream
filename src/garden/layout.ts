@@ -212,7 +212,7 @@ export function curvePath({ from: [x0, y0], to: [x1, y1] }: Curve): string {
 
 /* ---------- creatures ---------- */
 export const FRIEND_ORDER: AreaId[] = ['home', 'body', 'family', 'work', 'money'];
-export const FRIEND_SIZE: Record<AreaId, number> = { home: 0.92, body: 0.84, family: 1.12, work: 1.1, money: 0.72 };
+export const FRIEND_SIZE: Record<string, number> = { home: 0.92, body: 0.84, family: 1.12, work: 1.1, money: 0.72 };
 export function friendSpot(i: number, F: Frame): { left: number; top: number; height: number } {
   const across = F.small ? [0.095, 0.235, 0.385, 0.525, 0.655] : [0.17, 0.29, 0.43, 0.69, 0.81];
   return { left: across[i] * F.W, top: F.H - (F.small ? 78 : 88) + (i % 2 ? 6 : -4), height: F.friend * FRIEND_SIZE[FRIEND_ORDER[i]] };

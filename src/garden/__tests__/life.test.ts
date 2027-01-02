@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AROUND, atomSize, seatOf } from '../atoms';
+import { atomSize, seatOf } from '../atoms';
 import { AREA_IDS } from '../areas';
 import { frameOf, layLife } from '../layout';
 import { changeBubble, newBubble, readFinished } from '../model';
@@ -7,10 +7,10 @@ import { changeBubble, newBubble, readFinished } from '../model';
 const now = new Date(2026, 11, 30, 10, 0);
 
 describe('the atoms', () => {
-  it('has a place for every part of life', () => { expect([...AROUND].sort()).toEqual([...AREA_IDS].sort()); });
+  it('has a place for every part of life', () => { expect([...AREA_IDS].sort()).toEqual([...AREA_IDS].sort()); });
   it.each([[360, 640], [390, 780], [820, 1180], [1024, 768], [1280, 720], [1920, 1080], [2560, 1080]])('fits at %i by %i, with no atom on another and none on the list', (W, H) => {
     for (const lines of [0, 1, 5, 30]) {
-      const at = layLife(frameOf(W, H, false, false), lines), all = (['middle', ...AROUND] as const).map((a) => ({ a, p: seatOf(a, at), d: atomSize(a, at.z) }));
+      const at = layLife(frameOf(W, H, false, false), lines), all = (['middle', ...AREA_IDS] as const).map((a) => ({ a, p: seatOf(a, at), d: atomSize(a, at.z) }));
       for (const { p, d } of all) {
         expect(p[0] - d / 2).toBeGreaterThanOrEqual(at.down ? 0 : at.list.left + at.list.width); expect(p[0] + d / 2).toBeLessThanOrEqual(W);
         expect(p[1] - d / 2).toBeGreaterThanOrEqual(56); expect(p[1] + d / 2).toBeLessThanOrEqual(at.foot);

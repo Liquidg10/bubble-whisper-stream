@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router-dom';
 import { AREAS, AREA_IDS, CREATURES, LOOK_IDS, LOOKS, thumbUrl, type AreaId } from './areas';
 import { daysFrom, isStarted, LEVELS, listOf, newStep, sayDay, sayExactDay, sayLength, sayWhen, stepsDone, whyHere, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
-import { Choice, Face, Orb, Pin } from './pieces';
+import { Ball, Choice, Face, Orb, Pin } from './pieces';
 import type { GardenSettings } from './settings';
 import { canSpeak } from './speech';
 import { fromKey, lifeDay, readThought, sayTime } from './thinking';
@@ -35,13 +35,13 @@ function Words({ value, label, placeholder, big, onSave }: { value: string; labe
   return <input type="text" className={big ? 'big' : 'words'} aria-label={label} placeholder={placeholder} value={text} maxLength={160} autoComplete="off" onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
 }
 
-function Notes({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+export function Notes({ value, label = 'Notes', placeholder = 'Paste an email or a list, anything you’ll want to read later.', most = 20000, onSave }: { value: string; label?: string; placeholder?: string; most?: number; onSave: (v: string) => void }) {
   const [text, setText] = useState(value), latest = useRef({ text, value, onSave });
   latest.current = { text, value, onSave };
   useEffect(() => setText(value), [value]);
   const save = () => { const t = latest.current.text.trim(); if (t !== latest.current.value) latest.current.onSave(t); };
   useEffect(() => () => save(), []);
-  return <textarea aria-label="Notes" placeholder="Paste an email or a list, anything you’ll want to read later." value={text} rows={Math.min(8, Math.max(2, text.split('\n').length + 1))} maxLength={20000} onChange={(e) => setText(e.target.value)} onBlur={save} />;
+  return <textarea aria-label={label} placeholder={placeholder} value={text} rows={Math.min(8, Math.max(2, text.split('\n').length + 1, Math.ceil(text.length / 44)))} maxLength={most} onChange={(e) => setText(e.target.value)} onBlur={save} />;
 }
 
 const LEVEL_DAY: Record<Level, number | null> = { 0: 0, 1: 3, 2: 12, 3: null };
@@ -63,9 +63,9 @@ interface TaskSheetProps {
   onTie: (id: string) => void;
   /** One small way to begin, when there are no steps yet. */
   idea: string | null;
-  onDone: () => void; onRemove: () => void; onAtom: () => void; onRead: () => void; onOpen: (id: string) => void; onClose: () => void;
+  onDone: () => void; onRemove: () => void; onAtom: () => void; onRead: () => void; onParts: () => void; onOpen: (id: string) => void; onClose: () => void;
 }
-export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onRead, onOpen, onClose }: TaskSheetProps) {
+export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onRead, onParts, onOpen, onClose }: TaskSheetProps) {
   const [step, setStep] = useState(''), [tying, setTying] = useState(false);
   const free = AREA_IDS.filter((a) => !t.touches.some((x) => x.area === a));
   const addStep = () => { if (!step.trim()) return; onChange({ steps: [...t.steps, newStep(step.trim())] }); setStep(''); };
@@ -98,7 +98,7 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange
       <h2>What it does for you</h2>
       {t.touches.map((x) => <TouchRow key={x.area} touch={x} friends={friends} onTouch={(to) => onTouch(x.area, to)} />)}
       {t.others.length > 0 && <p>Also tied to {listOf(t.others)}.</p>}
-      {free.length > 0 && <div className="adds" role="group" aria-label="Add a part of life">{free.map((a) => <button key={a} type="button" onClick={() => onTouch(a, { on: true })}><Face area={a} friends={friends} />{AREAS[a].name}</button>)}</div>}
+      <div className="adds" role="group" aria-label="Add a part of life">{free.map((a) => <button key={a} type="button" onClick={() => onTouch(a, { on: true })}><Face area={a} friends={friends} />{AREAS[a].name}</button>)}<button type="button" className="own" onClick={onParts}>Name your own</button></div>
 
       <h2>Steps</h2>
       <ul className="steps">
@@ -193,11 +193,13 @@ export function SortSheet({ task, at, of, look, inside, onAnswer, onClose }: { t
   );
 }
 
-export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastChange, onUndo, onFolds, onOldHome, inside, onClose }: { settings: GardenSettings; /** The change undo would take back. */ lastChange: string | null; onUndo: () => void; onChange: (next: Partial<GardenSettings>) => void; canListen: boolean; helperNote: string | null; onFolds: () => void; onOldHome: (() => void) | null; inside: HTMLElement | null; onClose: () => void }) {
+export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastChange, onUndo, onParts, onFolds, onOldHome, inside, onClose }: { settings: GardenSettings; onParts: () => void; /** The change undo would take back. */ lastChange: string | null; onUndo: () => void; onChange: (next: Partial<GardenSettings>) => void; canListen: boolean; helperNote: string | null; onFolds: () => void; onOldHome: (() => void) | null; inside: HTMLElement | null; onClose: () => void }) {
   return (
     <Sheet title="Make it yours" inside={inside} onClose={onClose}>
       <p>There’s no standard way to think, so nothing here is the right setting.</p>
       {lastChange && <div className="idea"><span>Last change: {lastChange}</span><button type="button" onClick={onUndo}>Undo</button></div>}
+      <h2>Your parts of life</h2>
+      <button type="button" className="yourparts" aria-label={`Change your parts of life: ${listOf(AREA_IDS.map((a) => AREAS[a].name))}`} onClick={onParts}><span aria-hidden="true">{AREA_IDS.map((a) => <Ball key={a} color={AREAS[a].color} />)}</span><b>{AREA_IDS.map((a) => AREAS[a].name).join(', ')}</b><u>Change them</u></button>
       <h2>Look</h2>
       <div className="looks" role="group" aria-label="Look">
         {LOOK_IDS.map((k) => (
@@ -248,14 +250,14 @@ export function FoldsSheet({ inside, onClose }: { inside: HTMLElement | null; on
 }
 
 /** What everything they do is for. Theirs to word, and theirs to leave alone. */
-export function MiddleSheet({ value, inside, onSave, onClose }: { value: string; inside: HTMLElement | null; onSave: (v: string) => void; onClose: () => void }) {
+export function MiddleSheet({ value, inside, onSave, onParts, onClose }: { value: string; onParts: () => void; inside: HTMLElement | null; onSave: (v: string) => void; onClose: () => void }) {
   const [text, setText] = useState(value);
   return (
     <Sheet title="What goes in the middle?" middle autoFocus inside={inside} onClose={onClose}>
       <p>Who you want to be, or what it’s all for. Everything you finish goes round it.</p>
       <form className="bring" onSubmit={(e) => { e.preventDefault(); onSave(text.trim().slice(0, 30)); }}>
         <input type="text" className="big" autoFocus aria-label="What goes in the middle" placeholder="A good dad" value={text} maxLength={30} autoComplete="off" onChange={(e) => setText(e.target.value)} />
-        <div className="ends"><button type="submit" className="go">Keep it</button>{value && <button type="button" onClick={() => onSave('')}>Just me</button>}</div>
+        <div className="ends"><button type="submit" className="go">Keep it</button>{value && <button type="button" onClick={() => onSave('')}>Just me</button>}<button type="button" onClick={onParts}>Name the parts around it</button></div>
       </form>
     </Sheet>
   );

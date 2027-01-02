@@ -471,3 +471,36 @@
 .mm-garden .down .job.on { translate: 0; }
 .mm-garden .down .job.on .nm { padding-right: 44px; }
 .mm-garden .down .job .closer { width: 40px; }
+
+/* ---------- naming their own parts of life ---------- */
+.mm-garden .atom b.tagged { background: var(--plate); color: var(--ink); text-shadow: none; padding: .2em .5em .24em; border-radius: 6px; white-space: nowrap; justify-self: center; box-shadow: 1px 2px 0 #02141a38; }
+.mm-garden .atom:has(b.tagged) { grid-auto-columns: max-content; }
+.mm-garden .namer { position: absolute; right: 16px; top: 74px; min-height: 44px; padding: 0 14px; border-radius: var(--round); background: var(--plate); color: var(--ink); font-weight: 700; font-size: calc(15px*var(--fs)); }
+.mm-garden .down .namer { right: 10px; top: 62px; font-size: calc(14px*var(--fs)); padding: 0 12px; }
+.mm-garden .sheet h3 { margin: 14px 0 6px; font-size: calc(15px*var(--fs)); font-weight: 700; }
+.mm-garden .told:empty { display: none; }
+.mm-garden .finds { background: var(--plate2); border-radius: var(--round); padding: 12px 14px 14px; margin-top: 12px; }
+.mm-garden .finds h3 { margin: 0 0 4px; }
+.mm-garden .finds label { display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 600; cursor: pointer; }
+.mm-garden .finds input { width: 20px; height: 20px; flex: none; accent-color: var(--act); }
+.mm-garden .finds .ends { margin-top: 8px; }
+.mm-garden .finds .ends button:not(.go) { background: var(--plate); }
+.mm-garden .parts { list-style: none; margin: 12px 0 0; padding: 0; }
+.mm-garden .parts li.on { background: var(--plate2); border-radius: var(--round); padding: 4px 12px 14px; margin: 4px -12px; }
+.mm-garden .parts .row { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.mm-garden .parts .row > :is(img, u) { width: 38px; height: 38px; flex: none; object-fit: contain; border-radius: 50%; box-sizing: border-box; }
+.mm-garden .parts .row .words { flex: 1; min-width: 0; font-weight: 700; font-size: calc(18px*var(--fs)); min-height: 44px; }
+.mm-garden .parts .more p { margin: 0 0 4px; }
+.mm-garden .swatches { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); margin: 0 -6px; justify-items: center; }
+.mm-garden .swatches button { width: min(44px,100%); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; }
+.mm-garden .swatches :is(img, u) { width: 30px; height: 30px; object-fit: contain; border-radius: 50%; box-sizing: border-box; }
+.mm-garden .swatches button[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--act); }
+.mm-garden .addpart { display: flex; gap: 12px; align-items: end; }
+.mm-garden .addpart .words { flex: 1; min-width: 0; min-height: 48px; font-weight: 700; font-size: calc(18px*var(--fs)); }
+.mm-garden .addpart + .adds button, .mm-garden .adds .own { padding: 0 14px; }
+.mm-garden .adds .own { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.mm-garden .yourparts { width: 100%; text-align: left; display: block; background: var(--plate2); border-radius: var(--round); padding: 12px 14px; }
+.mm-garden .yourparts span { display: flex; gap: 6px; margin-bottom: 8px; }
+.mm-garden .yourparts span > * { width: 34px; height: 34px; object-fit: contain; border-radius: 50%; box-sizing: border-box; }
+.mm-garden .yourparts b { display: block; font-weight: 700; line-height: 1.3; }
+.mm-garden .yourparts > u { font-weight: 600; text-underline-offset: 3px; }

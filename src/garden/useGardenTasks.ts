@@ -3,6 +3,7 @@ import { useBubbleStore } from '@/stores/bubbleStore';
 import { storageService } from '@/services/storage';
 import type { Bubble } from '@/types/bubble';
 import { readFinished, readGarden } from './model';
+import { useParts } from './parts';
 import { readSteps, saveSteps, untouched, withStep, type Step } from './undo';
 
 type Before = Map<string, Bubble | null>;
@@ -30,6 +31,7 @@ async function restore(id: string, was: Bubble | null) {
 
 export function useGardenTasks() {
   const bubbles = useBubbleStore((s) => s.bubbles), loading = useBubbleStore((s) => s.isLoading);
+  const parts = useParts();
   const [now, setNow] = useState(() => new Date());
   const [past, setPast] = useState<Step[]>(readSteps), steps = useRef(past), queue = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -43,7 +45,7 @@ export function useGardenTasks() {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, []);
 
-  const tasks = useMemo(() => readGarden(bubbles, now), [bubbles, now]), finished = useMemo(() => readFinished(bubbles, now), [bubbles, now]);
+  const tasks = useMemo(() => parts && readGarden(bubbles, now), [bubbles, now, parts]), finished = useMemo(() => parts && readFinished(bubbles, now), [bubbles, now, parts]);
 
   /** Runs one change after another, so a quick second press never overwrites the first. */
   const inTurn = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {

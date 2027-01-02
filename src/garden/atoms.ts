@@ -1,20 +1,20 @@
-import { AREAS, atomUrl, type AreaId, type LookId } from './areas';
+import { AREAS, AREA_IDS, atomUrl, type AreaId, type LookId } from './areas';
 
 /**
  * The atoms: every part of life is one, with everything finished today going round it.
  * They sit on a wide ring around whatever it's all for. Drawn on one canvas; the names,
  * numbers and presses are ordinary buttons on top, so they can be read out and reached.
  */
-export type Atom = AreaId | 'middle';
+export type Atom = AreaId;
 export interface AtomFrame { W: number; H: number; /** The middle. */ C: [number, number]; /** Half the width and height of the wide ring. */ R: [number, number]; /** Size of everything. */ z: number }
 export interface Fed { id: string; areas: AreaId[] }
 interface Scene { frame: AtomFrame; look: LookId; dark: boolean; still: boolean; finished: Fed[]; /** What the task being looked at would feed, and where its line on the list ends. */ feeds: AreaId[] | null; from: [number, number] | null; down: boolean; /** One part of life, picked. */ only: AreaId | null; /** Nothing is left for today, so the parts go round together. */ over: boolean }
 interface Bit { id: string; i: number; t: number; v: number; a: number; p: number; home: boolean; gone: boolean; wait: number; long: number; x: number; y: number; show: number }
 interface One { a: Atom; d: number; r: number; pic: HTMLImageElement | null; glow: HTMLCanvasElement; bump: number; heat: number; lit: number; spin: number; rings: number[]; bits: Bit[] }
 
-export const TINT: Record<Atom, string> = { family: '#f58a6f', body: '#6fd0c3', work: '#7fb2ea', money: '#f0b84a', home: '#b9cc5e', middle: '#ffdf9f' };
-/** The order they sit in, from the top, and clockwise. Any number works. */
-export const AROUND: readonly AreaId[] = ['family', 'money', 'home', 'work', 'body'];
+export const tintOf = (a: Atom) => (a === 'middle' ? '#ffdf9f' : AREAS[a].bright);
+/** More than five share the same ring, so each gets a little smaller. */
+export const packed = () => Math.min(1, (5 / AREA_IDS.length) ** 0.7);
 const RINGS = [[1.22, 0.3], [1.22, 2.4], [1.22, 4.5], [0.7, 1.3], [0.62, 3.6], [0.16, 0]] as const;
 const FULL = Math.PI * 2;
 
@@ -28,10 +28,11 @@ const some = (a: number, b: number) => a + Math.random() * (b - a);
 /** Where an atom sits when nothing is turning. */
 export const seatOf = (a: Atom, { C, R }: AtomFrame, turn = 0): [number, number] => {
   if (a === 'middle') return C;
-  const t = -Math.PI / 2 + AROUND.indexOf(a) / AROUND.length * FULL + turn;
+  // An even number turns half a place, so nobody sits behind the buttons at the bottom.
+  const n = AREA_IDS.length, t = -Math.PI / 2 + (AREA_IDS.indexOf(a) + (n % 2 ? 0 : 0.5)) / n * FULL + turn;
   return [C[0] + R[0] * Math.cos(t), C[1] + R[1] * Math.sin(t)];
 };
-export const atomSize = (a: Atom, z: number) => (a === 'middle' ? 220 : 122) * z;
+export const atomSize = (a: Atom, z: number) => (a === 'middle' ? 220 : 122 * packed()) * z;
 
 /** What's behind the atoms decides which way a ring fades. */
 const BACK = { garden: '#b9ab94', tide: '#9cc4b4', paper: '#0c3a47', plain: '#f3f4f2', night: '#171a18', dusk: '#34384d' } as const;
@@ -49,9 +50,9 @@ export class Atoms {
     let seed = 5;
     const rand = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9 | 0) >>> 0) / 4294967296;
     this.stars = Array.from({ length: 54 }, () => [rand(), rand(), 2.5 + rand() ** 2 * 6]);
-    this.all = Object.fromEntries((['middle', ...AROUND] as Atom[]).map((a): [Atom, One] => {
+    this.all = Object.fromEntries((['middle', ...AREA_IDS] as Atom[]).map((a): [Atom, One] => {
       const glow = document.createElement('canvas'), h = (glow.width = glow.height = 128, glow.getContext?.('2d'));
-      if (h) { const c = h.createRadialGradient(64, 64, 0, 64, 64, 64); c.addColorStop(0, '#fff8e4'); c.addColorStop(0.22, TINT[a]); c.addColorStop(0.55, `${TINT[a]}55`); c.addColorStop(1, `${TINT[a]}00`); h.fillStyle = c; h.fillRect(0, 0, 128, 128); }
+      if (h) { const c = h.createRadialGradient(64, 64, 0, 64, 64, 64); c.addColorStop(0, '#fff8e4'); c.addColorStop(0.22, tintOf(a)); c.addColorStop(0.55, `${tintOf(a)}55`); c.addColorStop(1, `${tintOf(a)}00`); h.fillStyle = c; h.fillRect(0, 0, 128, 128); }
       return [a, { a, d: 0, r: 0, pic: null, glow, bump: 0, heat: 0, lit: 0, spin: some(0, 6), rings: [], bits: [] }];
     })) as Record<Atom, One>;
   }
@@ -62,7 +63,7 @@ export class Atoms {
     this.s = s;
     if (this.canvas.width !== Math.round(s.frame.W * k) || this.canvas.height !== Math.round(s.frame.H * k)) { this.canvas.width = Math.round(s.frame.W * k); this.canvas.height = Math.round(s.frame.H * k); }
     for (const m of Object.values(this.all)) {
-      m.d = atomSize(m.a, s.frame.z); m.r = (m.a === 'middle' ? 142 : 114) * s.frame.z;
+      m.d = atomSize(m.a, s.frame.z); m.r = (m.a === 'middle' ? 142 : 114 * packed()) * s.frame.z;
       if (look !== s.look) { const src = atomUrl(s.look, m.a); m.pic = src ? Object.assign(new Image(), { src, onload: () => { if (s.still) this.draw(10); } }) : null; }
       const its = m.a === 'middle' ? s.finished : s.finished.filter((f) => f.areas.includes(m.a as AreaId));
       for (const b of m.bits) if (!its.some((f) => f.id === b.id)) b.gone = true;
@@ -95,7 +96,7 @@ export class Atoms {
     const P = Array.from({ length: 41 }, (_, j) => { const p = this.on(m, i, t0 + j / 40 * Math.PI, k); return [x + p[0], y + p[1]]; }), A = P[0], B = P[40];
     const path = (dx: number, dy: number) => { g.beginPath(); P.forEach((p, n) => (n ? g.lineTo(p[0] + dx, p[1] + dy) : g.moveTo(p[0] + dx, p[1] + dy))); };
     const along = (f: (v: number) => string, dx = 0, dy = 0) => { const h = g.createLinearGradient(A[0] + dx, A[1] + dy, B[0] + dx, B[1] + dy); for (let j = 0; j <= 8; j++) { const q = j / 8 * Math.PI; h.addColorStop((1 - Math.cos(q)) / 2, f(Math.sin(q))); } return h; };
-    const light = this.light(), back = BACK[!dark || look === 'paper' ? look : look === 'plain' ? 'night' : 'dusk'], base = light ? (m.a === 'middle' ? '#8a6a34' : AREAS[m.a].tint[1]) : blend(TINT[m.a], '#f2dfc4', m.a === 'middle' ? 0.25 : 0.12), deep = blend(base, back, 0.72);
+    const light = this.light(), back = BACK[!dark || look === 'paper' ? look : look === 'plain' ? 'night' : 'dusk'], base = light ? (m.a === 'middle' ? '#8a6a34' : AREAS[m.a].tint[1]) : blend(tintOf(m.a), '#f2dfc4', m.a === 'middle' ? 0.25 : 0.12), deep = blend(base, back, 0.72);
     const close = blend(deep, base, strong), mid = blend(deep, base, strong * 0.76), far = blend(deep, base, strong * 0.42);
     g.globalAlpha = seen; g.lineCap = 'butt'; g.lineJoin = 'round'; g.lineWidth = w;
     if (front && look !== 'plain') { path(3 * z, 7 * z); g.strokeStyle = along((v) => `rgba(2,20,26,${(v * (light ? 0.14 : 0.26)).toFixed(3)})`, 3 * z, 7 * z); g.stroke(); }
@@ -116,7 +117,7 @@ export class Atoms {
   }
   /** One finished thing on its way round, with its light behind it. */
   private speck(g: CanvasRenderingContext2D, m: One, b: Bit, x: number, y: number, k: number) {
-    const { z } = this.s.frame, tail = Array.from({ length: 17 }, (_, j) => this.on(m, b.i, b.t - Math.sign(b.v) * 0.95 * (1 - j / 16), k)), u = tail[0], v = tail[16], h = g.createLinearGradient(x + u[0], y + u[1], x + v[0], y + v[1]), [r1, g1, b1] = rgb(this.light() && m.a !== 'middle' ? AREAS[m.a].tint[1] : TINT[m.a]);
+    const { z } = this.s.frame, tail = Array.from({ length: 17 }, (_, j) => this.on(m, b.i, b.t - Math.sign(b.v) * 0.95 * (1 - j / 16), k)), u = tail[0], v = tail[16], h = g.createLinearGradient(x + u[0], y + u[1], x + v[0], y + v[1]), [r1, g1, b1] = rgb(this.light() && m.a !== 'middle' ? AREAS[m.a].tint[1] : tintOf(m.a));
     h.addColorStop(0, `rgba(${r1},${g1},${b1},0)`); h.addColorStop(1, `rgba(${r1},${g1},${b1},.85)`);
     g.globalAlpha = b.a; g.lineCap = 'butt'; g.strokeStyle = h; g.lineWidth = 12 * k * z; g.beginPath(); tail.forEach((p, j) => (j ? g.lineTo(x + p[0], y + p[1]) : g.moveTo(x + p[0], y + p[1]))); g.stroke(); g.globalAlpha = 1;
     const p = this.on(m, b.i, b.t, k), d = 37 * k * p[3] * z;
@@ -144,11 +145,11 @@ export class Atoms {
       const [x, y] = seatOf(a, frame, this.turn), off = (i - (feeds.length - 1) / 2) * 10 * z, x0 = s.from[0] + (s.down ? off : 0), y0 = s.from[1] + (s.down ? 0 : off);
       g.beginPath(); g.moveTo(x0, y0);
       if (s.down) g.bezierCurveTo(x0, mix(y0, y, 0.4), x, mix(y0, y, 0.5), x, y); else g.bezierCurveTo(mix(x0, x, 0.35), y0, mix(x0, x, 0.55), y, x, y);
-      g.strokeStyle = light ? AREAS[a].tint[1] : TINT[a]; g.lineCap = 'round'; g.globalAlpha = 0.15; g.lineWidth = 20 * z; g.stroke();
+      g.strokeStyle = light ? AREAS[a].tint[1] : tintOf(a); g.lineCap = 'round'; g.globalAlpha = 0.15; g.lineWidth = 20 * z; g.stroke();
       g.globalAlpha = 0.95; g.lineWidth = 7 * z; g.setLineDash([0.1, 20 * z]); g.lineDashOffset = -this.clock * 50; g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     });
 
-    const order = (['middle', ...AROUND] as Atom[]).map((a) => ({ m: this.all[a], at: seatOf(a, frame, this.turn) })).sort((p, q) => (p.m.a === 'middle' ? -1 : q.m.a === 'middle' ? 1 : p.at[1] - q.at[1])), flying: [One, Bit, number, number, number][] = [];
+    const order = (['middle', ...AREA_IDS] as Atom[]).map((a) => ({ m: this.all[a], at: seatOf(a, frame, this.turn) })).sort((p, q) => (p.m.a === 'middle' ? -1 : q.m.a === 'middle' ? 1 : p.at[1] - q.at[1])), flying: [One, Bit, number, number, number][] = [];
     for (const { m, at: [x, y] } of order) {
       const mid = m.a === 'middle', n = here(m), fed = mid ? !!feeds?.length : !!feeds?.includes(m.a as AreaId) || s.only === m.a, deep = mid ? 1 : 1 + 0.04 * (y - cy) / (R[1] || 1);
       m.heat = near(m.heat, fed ? 1 : 0, dt * 6); m.bump = Math.max(0, m.bump - dt * 1.9); m.spin += step * (0.16 + Math.min(6, n) * 0.1 + m.heat * 0.5);
@@ -159,7 +160,7 @@ export class Atoms {
         if (!b.home) {
           if (b.wait > 0 && !still) { b.wait -= dt; continue; }
           b.p = still ? 1 : Math.min(1, b.p + dt / b.long);
-          if (b.p === 1) { b.home = true; m.bump = 1; const q = this.on(m, b.i, b.t, k); if (!still) this.burst(x + q[0], y + q[1], TINT[m.a], mid ? 30 : 15, mid ? 420 : 280); }
+          if (b.p === 1) { b.home = true; m.bump = 1; const q = this.on(m, b.i, b.t, k); if (!still) this.burst(x + q[0], y + q[1], tintOf(m.a), mid ? 30 : 15, mid ? 420 : 280); }
         } else b.show = Math.min(1, b.show + dt * 0.75);
         b.t += step * b.v * (b.home ? 1 : 0.6);
       }
@@ -178,7 +179,7 @@ export class Atoms {
     }
     for (const [m, b, x, y, k] of flying) {
       const p = this.on(m, b.i, b.t, k), v = ease(b.p), at = (t: number) => { const w = 1 - t, tx = x + p[0], ty = y + p[1], mx = mix(b.x, tx, 0.45), my = Math.min(b.y, ty) - 100 * z; return [w * w * b.x + 2 * w * t * mx + t * t * tx, w * w * b.y + 2 * w * t * my + t * t * ty]; };
-      g.globalCompositeOperation = light ? 'source-over' : 'lighter'; g.lineCap = 'butt'; g.strokeStyle = TINT[m.a];
+      g.globalCompositeOperation = light ? 'source-over' : 'lighter'; g.lineCap = 'butt'; g.strokeStyle = tintOf(m.a);
       for (let j = 0; j < 12; j++) { const [ax, ay] = at(Math.max(0, v - j * 0.022)), [bx, by] = at(Math.max(0, v - (j + 1) * 0.022)); g.globalAlpha = (1 - j / 12) * 0.7; g.lineWidth = 22 * z * (1 - j / 13); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); }
       g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
       const [ax, ay] = at(v), d = mix(60 * z, 37 * k * z, v); this.shine(g, m, ax, ay, d * 1.2, 0.7); this.ball(g, m, ax, ay, d);

@@ -123,7 +123,7 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect(page.getByText('Done. That helped work and money.')).toBeVisible();
       expect((await saved(page, 'invoice'))!.completed).toBe(true);
       await say(page, 'so the flights thing is kind of stressing me out because of the money and the dates and all of it');
-      await expect(page.getByText(/It sends what you said and your open tasks to OpenAI/)).toBeVisible();
+      await expect(page.getByText(/It sends what you said, your open tasks and your parts of life to OpenAI/)).toBeVisible();
       await page.getByRole('button', { name: 'No, plain requests only' }).click();
       await expect(page.getByRole('button', { name: 'Keep it as a task' })).toBeVisible();
       expect(sent).toBe(0);
@@ -266,6 +266,44 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect(page.locator('.strike')).toHaveCount(3);
     });
 
+    test('people name their own parts of life, and nothing comes untied', async ({ page }) => {
+      await openGarden(page, [...TASKS, task('piano', 'Practice piano with Leo', 2), task('band', 'Book the band room', 4, { family: 'Leo plays too' })]);
+      await page.getByRole('button', { name: 'Atoms' }).click();
+      const parts = page.getByRole('group', { name: 'Parts of your life' }), sheet = page.getByRole('dialog'), links = async (id: string) => (await saved(page, id)).metadata.canonicalTask.domainLinks.map((l) => l.domainId).sort();
+      await expect(parts.getByRole('button')).toHaveCount(6);
+      await page.getByRole('button', { name: 'Name your parts of life' }).click();
+      await sheet.getByLabel('Name of a new part of life').fill('music');
+      await sheet.getByRole('button', { name: 'Add it' }).click();
+      await expect(sheet.getByRole('group', { name: 'These look like Music' }).getByRole('checkbox')).toHaveCount(2);
+      await sheet.getByRole('button', { name: 'Put them there' }).click();
+      await expect(sheet.getByText('Those 2 feed Music now.')).toBeVisible();
+      expect(await links('band')).toEqual(['family', 'music']);
+      await sheet.getByLabel('Name of Money').fill('Cash flow'); await page.keyboard.press('Enter');
+      await expect(sheet.getByText(/Money is called Cash flow now\. The 2 things tied to it came along\./)).toBeVisible();
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.reload();
+      await expect(parts.getByRole('button', { name: /^(Music|Cash flow)$/ })).toHaveCount(2);
+      expect(await links('invoice')).toEqual(['career', 'financial-wellbeing']);
+
+      // Taking one out leaves the saved tie alone, and its name still says where it went.
+      await parts.getByRole('button', { name: 'Music' }).click();
+      await page.getByRole('button', { name: 'Change Music' }).click();
+      await sheet.getByRole('button', { name: 'Take Music out' }).click();
+      await expect(sheet.getByText('Music is put away. Anything tied to it stays tied.')).toBeVisible();
+      expect(await links('band')).toEqual(['family', 'music']);
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(parts.getByRole('button', { name: 'Music' })).toHaveCount(0);
+
+      // By voice, and back the same way.
+      await page.getByRole('button', { name: 'Talk' }).click();
+      await say(page, 'Add a part of life called music');
+      await expect(page.getByText('Music is back, with everything tied to it.')).toBeVisible();
+      await expect(parts.getByRole('button', { name: 'Music' })).toHaveCount(1);
+      await say(page, 'undo that');
+      await expect(parts.getByRole('button', { name: 'Music' })).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
     test('a meeting waits for a yes on each thing, and nothing is sent', async ({ page }) => {
       await openGarden(page);
       await page.getByRole('button', { name: /^Meeting/ }).click();
@@ -305,6 +343,7 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
         };
         await scan('home');
         await page.getByRole('button', { name: 'Atoms' }).click(); await page.locator('.strike').nth(1).click(); await scan('atoms');
+        await page.getByRole('button', { name: 'Name your parts of life' }).click(); await page.getByRole('button', { name: 'Travel' }).click(); await page.getByRole('button', { name: 'Color and words for Travel' }).click(); await scan('parts of life'); await page.keyboard.press('Escape'); await scan('six atoms');
         await page.getByRole('button', { name: 'Undo' }).click();
         await page.getByRole('button', { name: 'Bubbles' }).click(); await scan('bubbles');
         await page.getByRole('button', { name: 'Day by day' }).click(); await scan('days');

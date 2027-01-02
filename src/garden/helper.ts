@@ -9,7 +9,7 @@ export interface Helper {
 
 /** The app's existing AI conversation function. It replies with at most a few short changes. */
 export const appHelper: Helper = {
-  notice: 'That one needs the AI helper. It sends what you said and your open tasks to OpenAI.',
+  notice: 'That one needs the AI helper. It sends what you said, your open tasks and your parts of life to OpenAI.',
   async ask(prompt, signal) {
     const stopped = new Promise<never>((_, no) => signal.addEventListener('abort', () => no(new Error('stopped')), { once: true }));
     const { data, error } = await Promise.race([supabase.functions.invoke('ai-conversation', { body: { message: prompt } }), stopped]);

@@ -2,7 +2,8 @@
  * Reads plain language: days, times, lengths and lists, the way people say them.
  * No screen or storage code lives here, so it can be tested alone.
  */
-import type { AreaId } from './areas';
+import { AREAS, AREA_IDS, type AreaId } from './areas';
+import { readWords } from './words';
 
 export interface Thought {
   title: string;
@@ -38,18 +39,12 @@ const NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, fou
 const N_RX = '(\\d+(?:\\.\\d+)?|a couple of|a couple|a few|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty)';
 const num = (s: string): number => (s in NUM ? NUM[s] : parseFloat(s));
 
-const TOPICS: { id: AreaId; words: string }[] = [
-  { id: 'home', words: 'house|home|laundry|dishes|trash|clean|vacuum|kitchen|garage|yard|plumber|groceries|grocery|dog|vet|cat|fridge|repair|fix the|tidy|mail the|package|dinner|cook|tap' },
-  { id: 'work', words: 'client|meeting|invoice|deck|proposal|report|email|website|deploy|boss|project|contract|pitch|slides|spreadsheet|work|presentation|deadline' },
-  { id: 'family', words: 'mom|dad|mum|sister|brother|daughter|son|kids?|birthday|friend|family|school|teacher|dinner with|lunch with|coffee with|gift|present' },
-  { id: 'body', words: 'dentist|doctor|gym|walk|run|sleep|meds|medicine|pharmacy|stretch|swim|shower|appointment|haircut|refill|exercise' },
-  { id: 'money', words: 'bank|pay|bills?|rent|tax(?:es)?|budget|refund|insurance|receipt|mortgage|cancel (?:the )?subscription|invoice' },
-];
-
+/** Names the person gave come before the ones everybody starts with, since they say more. */
+const ASK = ['home', 'work', 'family', 'body', 'money'];
 /** Guesses from ordinary words. A guess is only ever shown as a guess. */
 export function guessAreas(text: string): AreaId[] {
-  const t = text.toLowerCase();
-  return TOPICS.filter((a) => new RegExp(`\\b(?:${a.words})\\b`).test(t)).map((a) => a.id).slice(0, 2);
+  const t = readWords(text);
+  return [...AREA_IDS].sort((a, b) => ASK.indexOf(a) - ASK.indexOf(b)).filter((a) => AREAS[a].says.test(t)).slice(0, 2);
 }
 
 // Reads one plain sentence. Everything it takes out of the words comes back as something

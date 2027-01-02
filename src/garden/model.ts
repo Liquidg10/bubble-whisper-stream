@@ -12,8 +12,9 @@ import { createConfirmedDomainLink, proposeLifeDomainLinks } from '@/domain/life
 import { createConfirmedTaskRelationship, isRelationshipTask, validateTaskRelationship } from '@/domain/taskRelationships';
 import { suggestBubbleSprouts } from '@/domain/bubbleGarden';
 import { getHorizon } from '@/lib/horizon';
-import { AREAS, areaOfDomain, type AreaId } from './areas';
+import { AREAS, areaOfDomain, isArea, nameOfDomain, type AreaId } from './areas';
 import { addDays, guessAreas, lifeDay, sayTime } from './thinking';
+import { learned, learnWords, readWords } from './words';
 
 /** 0 today, 1 this week, 2 later, 3 no date. Height in Bubbles, rings in Atoms. */
 export type Level = 0 | 1 | 2 | 3;
@@ -92,7 +93,9 @@ export function belongsInGarden(bubble: Bubble): boolean {
   return !envelope?.completed && envelope?.actionability !== 'reference';
 }
 
-function readTouches(task: Task): { touches: Touch[]; others: string[] } {
+const NO_HABITS: ReadonlyMap<string, string> = new Map();
+/** `habits` are words that only turn up in one part's tasks, learned from what the person tied. */
+function readTouches(task: Task, habits = NO_HABITS): { touches: Touch[]; others: string[] } {
   const touches: Touch[] = [], others: string[] = [];
   const links = Array.isArray(task.domainLinks) ? task.domainLinks.filter((l) => l && typeof l.domainId === 'string') : [];
   const add = (touch: Touch) => {
@@ -103,20 +106,20 @@ function readTouches(task: Task): { touches: Touch[]; others: string[] } {
   for (const link of links.filter((l) => l.userConfirmed)) {
     const area = areaOfDomain(link.domainId);
     if (area) add({ area, sure: true, why: link.reason ?? '', takes: link.effect === 'tradeoff', linkId: link.id });
-    else others.push(link.label?.trim() || link.domainId);
+    else others.push(nameOfDomain(link.domainId) ?? (link.label?.trim() || link.domainId));
   }
   for (const link of links.filter((l) => !l.userConfirmed)) {
     const area = areaOfDomain(link.domainId);
     if (area) add({ area, sure: false, why: link.reason ?? link.suggestionReason ?? '', takes: link.effect === 'tradeoff', linkId: link.id });
   }
   if (!touches.length && !noteOf(task).noGuess) {
-    const guesses = [...guessAreas(task.title), ...proposeLifeDomainLinks(task).map((p) => areaOfDomain(p.domainId))];
+    const guesses = [...guessAreas(task.title), ...proposeLifeDomainLinks(task).map((p) => areaOfDomain(p.domainId)).filter((a) => a && AREAS[a].known), ...learned(task.title, habits).filter(isArea)];
     for (const area of guesses) if (area && touches.length < 2) add({ area, sure: false, why: '', takes: false });
   }
   return { touches, others };
 }
 
-export function readGardenTask(bubble: Bubble, now: Date): GardenTask {
+export function readGardenTask(bubble: Bubble, now: Date, habits = NO_HABITS): GardenTask {
   const task = bubbleToTask(bubble), note = noteOf(task), today = lifeDay(now);
   const fixed = finite(task.start) || task.type === 'event';
   const stamp = finite(task.start) ? task.start : finite(task.due) ? task.due : null;
@@ -133,7 +136,7 @@ export function readGardenTask(bubble: Bubble, now: Date): GardenTask {
     title: (bubble.content ?? '').split('\n')[0].trim() || 'Untitled',
     day, time, level, fixed,
     minutes: finite(task.estimatedMinutes) && task.estimatedMinutes > 0 ? task.estimatedMinutes : null,
-    ...readTouches(task),
+    ...readTouches(task, habits),
     steps: steps.filter((s) => s && typeof s.title === 'string').map((s) => ({ id: s.id, title: s.title, done: !!s.completed })),
     ties: [],
     matters: note.matters ?? (matrix?.importance ?? 0) >= 2,
@@ -151,10 +154,17 @@ export const placeOf = (t: GardenTask): Level => (t.pinned ? 0 : t.level);
 // Something for today comes before something whose day has gone by, so a return never opens on old news.
 const rank = (t: GardenTask) => (t.who ? 5000 : 0) + (t.pinned ? -1000 : 0) + (t.day != null ? Math.max(t.day, 0) * 10 + (t.day < 0 ? 1 : 0) : [4, 45, 160, 900][t.level]) - (t.matters ? 5 : 0) - (isStarted(t) ? 2 : 0);
 
+function readHabits(bubbles: readonly Bubble[]) {
+  return learnWords(bubbles.flatMap((b) => {
+    const links = b.metadata?.canonicalTask?.domainLinks, areas = Array.isArray(links) ? links.flatMap((l) => (l?.userConfirmed && typeof l.domainId === 'string' ? areaOfDomain(l.domainId) ?? [] : [])) : [];
+    return areas.length ? [{ title: (b.content ?? '').split('\n')[0], areas: [...new Set(areas)] }] : [];
+  }));
+}
+
 /** Every open task, soonest first, with the ties between them filled in both ways. */
 export function readGarden(bubbles: readonly Bubble[], now: Date): GardenTask[] {
-  const open = bubbles.filter(belongsInGarden);
-  const tasks = open.map((b) => readGardenTask(b, now));
+  const open = bubbles.filter(belongsInGarden), habits = readHabits(bubbles);
+  const tasks = open.map((b) => readGardenTask(b, now, habits));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   for (const bubble of open) {
     const links = bubble.metadata?.canonicalTask?.relationships;
@@ -191,13 +201,14 @@ export function firstStep(bubble: Bubble): string | null {
 
 export const areasOf = (t: GardenTask): AreaId[] => t.touches.map((x) => x.area);
 export const mainArea = (t: GardenTask): AreaId | null => t.touches[0]?.area ?? null;
+/** Open tasks whose words point to a part they aren't tied to yet. */
+export const lookLike = (tasks: readonly GardenTask[], area: AreaId) => tasks.filter((t) => !t.touches.some((x) => x.area === area && x.sure) && AREAS[area]?.says.test(readWords(t.title)));
 export const nextStep = (t: GardenTask): Step | null => t.steps.find((s) => !s.done) ?? null;
 export const stepsDone = (t: GardenTask) => t.steps.filter((s) => s.done).length;
 export const isStarted = (t: GardenTask) => t.working ?? (t.steps.some((s) => s.done) && t.steps.some((s) => !s.done));
 
-const OWN: AreaId[] = ['home', 'body', 'family'];
 /** The person's own life, as opposed to work and money. */
-export const isPersonal = (t: GardenTask) => !t.who && OWN.includes(mainArea(t));
+export const isPersonal = (t: GardenTask) => !t.who && !!AREAS[mainArea(t) ?? '']?.own;
 
 /** The list, in the order someone goes down it. Nothing is called Today: this week is enough. */
 export const SECTIONS = ['Pinned', 'This week', 'Working on now', 'Later', 'No date', 'Waiting on others'] as const;
@@ -316,7 +327,7 @@ export function changeBubble(bubble: Bubble, change: Change, now: Date): Bubble 
 /** Sets one part of life on or off, or changes what the task does there. Always the person's own choice. */
 export function touchBubble(bubble: Bubble, area: AreaId, to: { on: boolean; why?: string; takes?: boolean }): Bubble {
   return edited(bubble, (task) => {
-    const links = Array.isArray(task.domainLinks) ? task.domainLinks : [];
+    const links = Array.isArray(task.domainLinks) ? [...task.domainLinks] : [];
     const mine = links.filter((l) => areaOfDomain(l?.domainId) === area), rest = links.filter((l) => !mine.includes(l));
     if (!to.on) {
       // Turning off the only guess has to be remembered, or the guess would come straight back.
@@ -328,6 +339,8 @@ export function touchBubble(bubble: Bubble, area: AreaId, to: { on: boolean; why
       return;
     }
     const had = mine.find((l) => l.userConfirmed) ?? mine[0], now = Date.now();
+    // Saying yes to one part leaves the other guesses where they were.
+    if (!links.length) links.push(...readTouches(task).touches.filter((t) => t.area !== area).map((t) => maybeLink(t.area, t.why)));
     const link: TaskDomainLink = had
       ? { ...had, userConfirmed: true, updatedAt: now }
       : createConfirmedDomainLink({ domainId: AREAS[area].domainId, label: AREAS[area].domainLabel, source: 'user' }, { now });
