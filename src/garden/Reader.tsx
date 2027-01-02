@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AREAS } from './areas';
+import { AREAS, spoken } from './areas';
 import { isStarted, listOf, stepsDone, whyHere, type GardenTask } from './model';
 import { NAME } from './name';
 import { Face } from './pieces';
@@ -19,7 +19,7 @@ export function Reader({ task: t, now, friends, talking, onOpen, onClose }: Prop
         <p className="lead">{t.matters && <i className="seal" aria-hidden="true" />}{whyHere(t, now)}</p>
         {t.notes ? <div className="notes">{t.notes.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}</div> : !t.steps.length && <p className="lead">There are no notes on this one yet.</p>}
         {t.steps.length > 0 && <><h2>{isStarted(t) && stepsDone(t) ? `Steps, ${stepsDone(t)} of ${t.steps.length} done` : 'Steps'}</h2><ol>{t.steps.map((s) => <li key={s.id} className={s.done ? 'did' : ''}>{s.title}{s.done && <span className="sr-only">, done</span>}</li>)}</ol></>}
-        {t.touches.some((x) => x.sure) && <ul className="fors">{t.touches.filter((x) => x.sure).map((x) => <li key={x.area}><Face area={x.area} friends={friends} /><span><b>{x.takes ? `Takes from ${AREAS[x.area].name.toLowerCase()}` : AREAS[x.area].name}</b>{x.why}</span></li>)}</ul>}
+        {t.touches.some((x) => x.sure) && <ul className="fors">{t.touches.filter((x) => x.sure).map((x) => <li key={x.area}><Face area={x.area} friends={friends} /><span><b>{x.takes ? `Takes from ${spoken(x.area)}` : AREAS[x.area].name}</b>{x.why}</span></li>)}</ul>}
         {t.others.length > 0 && <p className="lead">Also tied to {listOf(t.others)}.</p>}
       </> : <>
         <p className="lead">There’s nothing real to show, so I won’t make one up.</p>

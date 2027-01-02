@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AREAS, faceUrl, type AreaId, type LookId } from './areas';
+import { AREAS, spoken, faceUrl, type AreaId, type LookId } from './areas';
 import { curvePath, dayAtHeight, dayOfRow, layBubbles, layDays, layOneAtom, sizeOf, type Curve, type Frame, type Point, type Spot } from './layout';
 import { areasOf, inOrder, isPersonal, isStarted, LEVELS, listOf, nextStep, sayLength, sayWhen, stepsDone, whyHere, type Finished, type GardenTask } from './model';
 import { Face, Orb, orbLabel } from './pieces';
@@ -195,7 +195,7 @@ export function HomeView({ tasks, now, F, look, pick, skip, onOpen, onStart, onE
     </div>
   );
   const near = soon.filter((x) => x !== t).slice(0, F.small ? 2 : 4), spots = F.small ? [[0.13, 0.2], [0.87, 0.27]] : [[0.27, 0.22], [0.73, 0.3], [0.2, 0.47], [0.81, 0.53]];
-  const sure = t.touches.filter((x) => x.sure).map((x) => AREAS[x.area].name.toLowerCase()), step = nextStep(t);
+  const sure = t.touches.filter((x) => x.sure).map((x) => spoken(x.area)), step = nextStep(t);
   return (
     <>
       {near.map((x, i) => <Orb key={x.id} data-task={x.id} task={x} look={look} d={sizeOf(x, F) * (F.small ? 0.92 : 0.84)} at={{ x: spots[i][0] * F.W, y: spots[i][1] * F.H }} aria-label={orbLabel(x, now)} onClick={() => onOpen(x.id)} />)}

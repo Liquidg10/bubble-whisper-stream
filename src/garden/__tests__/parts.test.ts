@@ -6,7 +6,7 @@ import { frameOf, layLife } from '../layout';
 import { areasOf, isPersonal, lookLike, newBubble, readGarden, touchBubble } from '../model';
 import { addPart, changeParts, colorPart, FEWEST, ideasFor, MOST, namePart, readParts, rereadParts, START, startOver, takeOut, undoParts, wordPart, type Change, type Parts } from '../parts';
 import { guessAreas } from '../thinking';
-import { helperPrompt, checkAnswer, understandHere, type Scene } from '../talk';
+import { helperPrompt, checkAnswer, doneLine, understandHere, type Scene } from '../talk';
 import { learnWords, packFor } from '../words';
 
 const NOW = new Date(2027, 0, 1, 12);
@@ -139,6 +139,11 @@ describe('saying it', () => {
   ])('%s', (said, op) => { expect(understandHere(said, scene())?.ops).toEqual([op]); });
   it('leaves tasks that only sound like it alone', () => { for (const said of ['Add a part for the dishwasher', 'rename the files to something else', 'remove money']) expect(understandHere(said, scene())?.ops.some((o) => o.op === 'part') ?? false).toBe(false); });
   it('shows what touches a part by its own name', () => { use(add('Music')); expect(understandHere('show me music', scene())?.ops).toEqual([{ op: 'show', view: 'atoms', area: 'music' }]); });
+  it('keeps a name as they wrote it, since it may be a person', () => {
+    use(add('Pepper'));
+    const [t] = read(touchBubble(touchBubble(make('Fix the bike'), 'pepper', { on: true }), 'home', { on: true }));
+    expect(doneLine(t)).toBe('Done. That helped home and Pepper.');
+  });
   it('the helper hears names and never ids', () => {
     use(add('Music'), (p) => done(namePart(p, 'money', 'Cash flow')));
     const c = scene(), prompt = helperPrompt('tune it', c, []);

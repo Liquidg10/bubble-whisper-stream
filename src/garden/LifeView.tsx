@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AREAS, AREA_IDS, grainUrl, type AreaId, type LookId } from './areas';
+import { AREAS, spoken, AREA_IDS, grainUrl, type AreaId, type LookId } from './areas';
 import { Atoms, atomSize, packed, seatOf, tintOf, type Atom } from './atoms';
 import { layLife, type Frame } from './layout';
 import type { Parts } from './parts';
@@ -7,7 +7,7 @@ import { areasOf, listOf, type Finished, type GardenTask } from './model';
 
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const times = (n: number) => (n ? ['', 'Once', 'Twice'][n] ?? `${COUNT[n] ?? n} times` : '');
-const named = (its: readonly AreaId[]) => listOf(its.map((a) => AREAS[a].name.toLowerCase()));
+const named = (its: readonly AreaId[]) => listOf(its.map((a) => spoken(a)));
 
 interface LifeProps {
   tasks: GardenTask[]; /** What got done today. */ done: Finished[]; F: Frame; look: LookId; dark: boolean; still: boolean; talking: boolean;
@@ -73,7 +73,7 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, p
   const few = packed(), z = at.z, type = at.down ? 1.16 : 1, sub = times(done.length) && `${times(done.length)} today`;
   const words = task ? <><b>{task.title}</b> {feeds.length ? `feeds ${named(feeds)}.` : task.others.length ? `is tied to ${listOf(task.others)}, which isn’t up here.` : 'isn’t tied to a part of life yet.'} {hand.current === 'touch' ? 'Tap it again to strike it off.' : 'Press it to strike it off.'}</>
     : only ? <><b>{AREAS[only].name}:</b> {open.length ? `${COUNT[open.length]?.toLowerCase() ?? open.length} ${open.length === 1 ? 'thing feeds' : 'things feed'} it.` : 'nothing right now.'}</>
-    : over ? <><b>That’s today done.</b>{top[0] ? ` Most of it went to ${AREAS[top[1]].name.toLowerCase()}.` : ''}</>
+    : over ? <><b>That’s today done.</b>{top[0] ? ` Most of it went to ${spoken(top[1])}.` : ''}</>
     : just ? <><b>Struck off.</b> {just.length ? `Now it’s going round ${named(just)}.` : 'One less thing.'}</>
     : tasks.length ? <><b>Point at a line</b> to see what it feeds.</> : <><b>Nothing here yet.</b> Add something, and it shows what it feeds.</>;
 
@@ -96,7 +96,7 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, p
         return text && <div key={`${task.id} ${t.area}`} className="because" style={{ width: w, left: Math.max(6, Math.min(F.W - w - 6, x - w / 2 + out)), top: up ? y - 62 * z * few - 4 : y + 62 * z * few + 4, translate: up ? '0 -100%' : undefined, '--c': tintOf(t.area) } as React.CSSProperties}>{text}</div>;
       })}
       {!(talking && at.down) && <button type="button" className="namer" onClick={() => onParts(null)} aria-label="Name your parts of life"><span className="wide">Name your parts</span><span className="slim">Parts</span></button>}
-      <div className="todo" role="group" aria-label={only ? `What feeds ${AREAS[only].name.toLowerCase()}` : 'Things to do'} style={at.list}>
+      <div className="todo" role="group" aria-label={only ? `What feeds ${spoken(only)}` : 'Things to do'} style={at.list}>
         {rows.map(({ id, t, f }, i) => {
           const its = t ? areasOf(t) : f.areas, title = t?.title ?? f.title, size = Math.max(14, Math.min(at.rowH * 0.44, (at.rowW - 30 - (t?.matters ? 20 : 0)) / (title.length * 0.54)));
           return (

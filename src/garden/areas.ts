@@ -87,6 +87,8 @@ export const isArea = (value: unknown): value is AreaId => typeof value === 'str
 export function areaOfDomain(domainId: string): AreaId | null {
   return AREA_IDS.find((id) => AREAS[id].domainId === domainId) ?? AREA_IDS.find((id) => AREAS[id].also.includes(domainId)) ?? null;
 }
+/** A part in the middle of a sentence. The everyday five go small, and a name of their own stays as they wrote it, since it may be a person. */
+export const spoken = (a: AreaId) => (isStart(a) && AREAS[a].name === STARTS[a].name ? AREAS[a].name.toLowerCase() : AREAS[a].name);
 /** What a part that was taken out was called, for the tasks still tied to it. */
 export const nameOfDomain = (domainId: string): string | null => Object.values(AREAS).find((a) => a.domainId === domainId)?.name ?? null;
 

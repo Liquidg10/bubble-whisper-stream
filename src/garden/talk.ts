@@ -5,7 +5,7 @@
  * helper if the person has said yes to that, and its answer is checked against what is
  * really there before anything moves.
  */
-import { AREAS, AREA_IDS, CREATURES, type AreaId, type LookId } from './areas';
+import { AREAS, spoken, AREA_IDS, CREATURES, type AreaId, type LookId } from './areas';
 import { areasOf, daysFrom, inOrder, isPersonal, isStarted, listOf, nextStep, sayDay, sayExactDay, stepsDone, whyHere, type GardenTask } from './model';
 import { fromKey, lifeDay, readThought, sayTime, splitDump } from './thinking';
 import { readWords } from './words';
@@ -80,7 +80,7 @@ const NUM = ['Nothing', 'One thing', 'Two things', 'Three things', 'Four things'
 const count = (n: number) => NUM[n] ?? `${n} things`;
 /** The part of life a phrase names, in the person's own words for it. */
 const areaCalled = (said: string): AreaId | null => { const x = said.replace(/[’']/g, '').trim(); return AREA_IDS.find((a) => readWords(AREAS[a].name) === x) ?? null; };
-const areaNames = (t: GardenTask, sureOnly = false) => t.touches.filter((x) => x.sure || !sureOnly).map((x) => AREAS[x.area].name.toLowerCase());
+const areaNames = (t: GardenTask, sureOnly = false) => t.touches.filter((x) => x.sure || !sureOnly).map((x) => spoken(x.area));
 
 /** What to say when a task is finished. Only parts of life the person confirmed are named. */
 export const doneLine = (t: GardenTask) => t.who ? `${t.who.split(' ')[0]} got it done.` : areaNames(t, true).length ? `Done. That helped ${listOf(areaNames(t, true))}.` : 'Done.';
@@ -189,7 +189,7 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if (/^(stop moving|stop the (movement|motion|moving)|hold still|keep still|no (movement|motion))$/.test(s)) return act('Everything holds still.', { op: 'set', key: 'move', value: 0 });
   if ((m = s.match(/^(?:show(?: me)?|open|go to|go|take me to|take me|see|let me see|switch to)(?: the| my)? (.+)$/))) {
     const said = m[1], stuff = / (?:stuff|things|tasks)$/.test(said), called = areaCalled(said.replace(/ (?:stuff|things|tasks)$/, '')), area = called && (stuff || called !== 'home' || AREAS[called].name !== 'Home') ? called : null;
-    if (area) return act(`Everything that touches ${AREAS[area].name.toLowerCase()}.`, { op: 'show', view: 'atoms', area });
+    if (area) return act(`Everything that touches ${spoken(area)}.`, { op: 'show', view: 'atoms', area });
     for (const [r, view] of VIEWS) if (r.test(said) && words(said).length < 5) return act('', { op: 'show', view });
     const t = match(said, c.tasks);
     if (t) return act('', { op: 'open', id: t.id });
