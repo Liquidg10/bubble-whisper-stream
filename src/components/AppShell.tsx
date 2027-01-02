@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { Settings, Calendar, Bell, Home, Flower, Brain, Search, Heart, Inbox, Wrench, Bot, MapPin, Sun, Moon, MoreHorizontal, SlidersHorizontal, Plug } from 'lucide-react';
+import { Settings, Calendar, Bell, Home, Flower, Brain, Search, Heart, Inbox, Wrench, Bot, MapPin, Sun, Moon, MoreHorizontal, SlidersHorizontal, Plug, Sprout } from 'lucide-react';
 import { CompactThemeToggle } from '@/components/ThemeToggle';
+import { chooseHome, useGardenHome } from '@/garden/home';
 import { useBubbleStore } from '@/stores/bubbleStore';
 import { GlimmerNotificationSystem } from '@/components/GlimmerNotificationSystem';
 import { GlimmerNotifications } from '@/components/GlimmerNotifications';
@@ -48,6 +49,7 @@ export const AppShell: React.FC = () => {
     localStorage.setItem('mm-color-mode', isLight ? 'light' : 'dark');
   }, [isLight]);
 
+  const gardenHome = useGardenHome();
   const isCanvasPage = CANVAS_PATHS.has(location.pathname);
   const moreGroups = [
     {
@@ -200,6 +202,13 @@ export const AppShell: React.FC = () => {
                       </Link>
                     </DropdownMenuItem>
                   ))}
+                  {index === moreGroups.length - 1 && !gardenHome && (
+                    <DropdownMenuItem asChild className="min-h-11 gap-3 rounded-lg">
+                      <Link to="/" onClick={() => chooseHome(true)}>
+                        <Sprout className="h-4 w-4" aria-hidden="true" />New home
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                 </React.Fragment>
               ))}
             </DropdownMenuContent>

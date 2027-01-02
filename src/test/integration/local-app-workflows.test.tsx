@@ -17,6 +17,8 @@ describe('Current local app workflows', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    // These cover the older home, which stays one press away from the garden.
+    localStorage.setItem('flags.gardenHome', 'false');
     window.history.pushState({}, '', '/');
     useBubbleStore.setState({
       bubbles: [],

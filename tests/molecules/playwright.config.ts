@@ -1,4 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
+import { oldHome } from '../helpers/home';
+
+const baseURL = process.env.PLAYWRIGHT_TEST_BASE_URL ?? 'http://127.0.0.1:4180';
 
 export default defineConfig({
   testDir: '.',
@@ -9,7 +12,8 @@ export default defineConfig({
   outputDir: '../../test-results/molecules',
   reporter: [['list']],
   use: {
-    baseURL: process.env.PLAYWRIGHT_TEST_BASE_URL ?? 'http://127.0.0.1:4180',
+    baseURL,
+    storageState: oldHome(baseURL),
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

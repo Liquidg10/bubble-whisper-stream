@@ -100,7 +100,7 @@ export async function prepareAnonymousGuide(page: Page, origin: string, producti
   }
   await page.getByRole('button', { name: 'Start with 3 guide bubbles', exact: true }).click();
   await expect.poll(async () => (await savedBubbles(page)).length).toBe(3);
-  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.')))).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.') && key !== 'flags.gardenHome'))).toEqual([]);
   await page.getByRole('button', { name: 'Atomic view mode', exact: true }).click();
   await expect(page.locator('[data-molecule-id]')).toHaveCount(3);
   return errors;

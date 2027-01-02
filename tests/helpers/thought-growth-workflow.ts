@@ -53,7 +53,7 @@ export async function thoughtGrowthWorkflow(page: Page, origin: string, producti
   }
   await expect(page.getByRole('button', { name: 'Start with 3 guide bubbles', exact: true })).toBeVisible();
   expect(await savedBubbles(page)).toEqual([]);
-  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.')))).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.') && key !== 'flags.gardenHome'))).toEqual([]);
 
   await activate(page.getByRole('button', { name: 'Capture thought', exact: true }), touch);
   await activate(page.getByRole('button', { name: 'Text', exact: true }), touch);
@@ -106,6 +106,6 @@ export async function thoughtGrowthWorkflow(page: Page, origin: string, producti
   await expect(page.getByRole('textbox', { name: 'Content', exact: true })).toHaveValue(capturedWords);
   expect((await savedBubbles(page)).find(bubble => bubble.id === original.id)).toEqual(original);
   expect((await savedBubbles(page)).filter(bubble => bubble.metadata?.bubbleGarden?.sproutKey === child.metadata?.bubbleGarden?.sproutKey)).toHaveLength(1);
-  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.')))).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('flags.') && key !== 'flags.gardenHome'))).toEqual([]);
   expect(errors).toEqual([]);
 }

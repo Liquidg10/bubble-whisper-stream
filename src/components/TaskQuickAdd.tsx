@@ -39,7 +39,8 @@ export const TaskQuickAdd: React.FC<TaskQuickAddProps> = ({
     if (!title.trim()) return;
 
     const newTask = createTask(title.trim(), taskType, {
-      due: dueDate ? new Date(dueDate).getTime() : undefined,
+      // Noon on the day they picked. A bare date would be read as UTC and land a day early west of it.
+      due: dueDate ? new Date(`${dueDate}T12:00`).getTime() : undefined,
       priority: 50, // Default medium priority
       view: {
         list: {

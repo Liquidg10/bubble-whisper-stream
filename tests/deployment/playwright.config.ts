@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { oldHome } from '../helpers/home';
 
 // A disposable build, fake low-privilege key, and intercepted browser network.
 // No real owner UUID, session, credentials, Auth change or remote DB is used.
@@ -11,7 +12,7 @@ export default defineConfig({
   retries: 0,
   timeout: 30_000,
   reporter: 'line',
-  use: { ...devices['Desktop Chrome'], trace: 'off' },
+  use: { ...devices['Desktop Chrome'], trace: 'off', storageState: oldHome('http://127.0.0.1:4181') },
   webServer: {
     command: `npm run build -- --outDir ${output} && npm run preview -- --host 127.0.0.1 --port 4181 --strictPort --outDir ${output}`,
     url: 'http://127.0.0.1:4181',

@@ -6,6 +6,8 @@
 export const flags = {
   atomicUnified: true,
   bubblesFinishing: true,
+  // The garden opens at "/". Turned off, the older bubble canvas does.
+  gardenHome: true,
   aiVision: true,
   voiceCapture: true,
   realtimeVoice: true,
