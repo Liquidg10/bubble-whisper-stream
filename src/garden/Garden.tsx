@@ -25,6 +25,17 @@ import { useTalk } from './useTalk';
 import { AtomsView, BubblesView, DaysView, FocusView, HomeView, ListView, OneAtomView, type Moved, type ViewProps } from './views';
 import './garden.css';
 
+/** Some frames turn the clipboard off, so the older way is tried as well. */
+const copyWords = async (words: string) => {
+  try { await navigator.clipboard.writeText(words); } catch {
+    const box = Object.assign(document.createElement('textarea'), { value: words });
+    document.body.append(box); box.select();
+    const copied = document.execCommand('copy');
+    box.remove();
+    if (!copied) throw new Error('not copied');
+  }
+};
+
 type Screen = 'home' | 'bubbles' | 'atoms' | 'focus' | 'meeting';
 type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'meeting' } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
 const SORT_AT_ONCE = 5;
@@ -354,7 +365,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
               onPerson={(name) => { const n = name.replace(/\s+/g, ' ').slice(0, 40), had = meeting.people.find((p) => sameName(p, n)); meets.change(meeting.id, (m) => ({ ...m, people: had ? m.people : [...m.people, n], items: m.items.map((i) => (i.id === line?.id ? { ...i, who: had ?? n } : i)) })); }}
               onLine={(words) => { const r = readMeeting(`Next steps\n- ${words}`, { now: fromKey(meeting.date), me: settings.me || null, people: meeting.people }); meets.change(meeting.id, (m) => ({ ...m, people: [...new Set([...m.people, ...r.people])], items: [...m.items, ...r.items] })); }}
               onBring={() => setOpen({ kind: 'meeting' })} onSee={() => { go('bubbles'); setShape('list'); }}
-              onCopy={(who) => void navigator.clipboard.writeText(partOf({ title: meeting.title, items: meeting.items.filter((i) => i.answer === 'yes') }, who, now)).then(() => say(`Copied. Paste it to ${who.split(' ')[0]} whenever you like.`), () => say('I couldn’t copy that here.'))} />
+              onCopy={(who) => void copyWords(partOf({ title: meeting.title, items: meeting.items.filter((i) => i.answer === 'yes') }, who, now)).then(() => say(`Copied. Paste it to ${who.split(' ')[0]} whenever you like.`), () => say('I couldn’t copy that here.'))} />
           : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={own} task={centered} onCenter={setCenter} /> : <AtomsView {...view} tasks={own} focus={focus} onFocus={setFocus} onOpen={(id) => { last.current = id; setCenter(id); }} />)
           : !(shape === 'list' ? tasks.length + finished.length : own.length) ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
           : shape === 'list' ? <ListView {...view} tasks={tasks} finished={finished} still={move === 0} talking={talking} onDone={(t) => void finish(t)} onBack={(f) => void bringBack(f)} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
