@@ -13,11 +13,11 @@ interface LifeProps {
   tasks: GardenTask[]; /** What got done today. */ done: Finished[]; F: Frame; look: LookId; dark: boolean; still: boolean; talking: boolean;
   /** What it's all for, in their own words. */
   middle: string; /** The parts in use. A new set builds new atoms. */ parts: Parts; only: AreaId | null; touched: Map<string, number>;
-  onOnly: (a: AreaId | null) => void; onDone: (t: GardenTask) => Promise<unknown> | void; onBack: (f: Finished) => void; onClose: (id: string) => void; onMiddle: () => void; onParts: (at: AreaId | null) => void;
+  onOnly: (a: AreaId | null) => void; onDone: (t: GardenTask) => Promise<unknown> | void; onBack: (f: Finished) => void; onClose: (id: string) => void; /** The line being pointed at, so "cross this off" means that one. */ onPoint: (id: string) => void; onMiddle: () => void; onParts: (at: AreaId | null) => void;
 }
 
 /** The colored list, and every part of life as an atom. Strike something off and it goes round each part it feeds. */
-export function LifeView({ tasks, done, F, look, dark, still, talking, middle, parts, only, touched, onOnly, onDone, onBack, onClose, onMiddle, onParts }: LifeProps) {
+export function LifeView({ tasks, done, F, look, dark, still, talking, middle, parts, only, touched, onOnly, onDone, onBack, onClose, onPoint, onMiddle, onParts }: LifeProps) {
   // A bigger part opens: it takes the middle, and the smaller ones inside it go round it.
   const hub = only && (AREAS[only].in ?? (insideOf(only).length ? only : null)), ring = useMemo(() => (parts && hub ? insideOf(hub) : [...TOP_IDS]), [parts, hub]), moons = useMemo(() => (parts && !hub ? Object.fromEntries(TOP_IDS.map((a) => [a, insideOf(a)])) : {}), [parts, hub]);
   /** Which atom on screen a part shows on, or null when it's somewhere else just now. */
@@ -27,6 +27,7 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, p
   const open = useMemo(() => tasks.filter((t) => inOnly(areasOf(t))), [tasks, inOnly]), over = done.length > 0 && !tasks.some((t) => t.level === 0);
   const at = useMemo(() => ({ ...layLife(F, open.length + Math.min(2, done.length)), ring }), [F, open.length, done.length, ring]);
   const [order, setOrder] = useState<string[]>([]), [cur, setCur] = useState<string | null>(null), [just, setJust] = useState<Finished['areas'] | null>(null);
+  useEffect(() => { if (cur) onPoint(cur); }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), atoms = useRef<Atoms>(), spots = useRef<Partial<Record<Atom, HTMLElement>>>({}), mine = useRef<string | null>(null), hand = useRef('mouse'), busy = useRef(new Set<string>());
 
   // A line keeps its place once it's on the list, so striking it off doesn't shuffle the rest.
@@ -131,7 +132,7 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, p
             </div>
           );
         })}
-        {!(talking && at.down) && <div className={`cap ${only ? 'only' : ''}`}><p>{words}</p>{(more > 0 || only) && <div>{only && <><button type="button" onClick={() => onOnly(null)}>Show everything</button><button type="button" onClick={() => onParts(only)}>Change {AREAS[only].name}</button></>}{more > 0 && <button type="button" onClick={() => { const now = new Set(rows.map((r) => r.id)); setCur(null); setOrder([...open.filter((t) => !now.has(t.id)), ...open.filter((t) => now.has(t.id))].map((t) => t.id)); }}>See {more} more</button>}</div>}</div>}
+        {!(talking && at.down) && <div className={`cap ${only ? 'only' : ''}`}><p>{words}</p>{(more > 0 || only) && <div>{only && <><button type="button" onClick={() => onOnly(null)}>Show everything</button><button type="button" onClick={() => onParts(only)}>Change {AREAS[only].name}</button></>}{more > 0 && <button type="button" data-more onClick={() => { const now = new Set(rows.map((r) => r.id)); setCur(null); setOrder([...open.filter((t) => !now.has(t.id)), ...open.filter((t) => now.has(t.id))].map((t) => t.id)); }}>See {more} more</button>}</div>}</div>}
       </div>
     </div>
   );

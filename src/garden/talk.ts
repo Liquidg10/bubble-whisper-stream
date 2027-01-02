@@ -26,6 +26,7 @@ export type Op =
   | { op: 'set'; key: 'move'; value: 0 | 1 | 2 }
   | { op: 'parts' } | { op: 'part'; how: 'add'; name: string; into: AreaId | null } | { op: 'part'; how: 'in'; area: AreaId; into: AreaId | null } | { op: 'part'; how: 'name'; area: AreaId; name: string } | { op: 'part'; how: 'off'; area: AreaId }
   | { op: 'meeting' } | { op: 'meet'; answer: 'yes' | 'no' | 'all'; who?: string }
+  | { op: 'back' } | { op: 'scroll'; to: 'down' | 'up' | 'top' | 'bottom' } | { op: 'another' }
   | { op: 'undo' } | { op: 'sort' } | { op: 'mail' } | { op: 'put-away' };
 export interface Plan {
   say: string; ops: Op[]; end?: boolean;
@@ -43,6 +44,12 @@ export interface Scene {
   looking: string;
   /** Something is being held up to read. */
   reading?: boolean;
+  /** A sheet is open over the picture. */
+  opened?: boolean;
+  /** There is somewhere to go back to. */
+  back?: boolean;
+  /** The last change, so "and the invoice" can mean the same again. */
+  lastOp?: Op | null;
   /** A meeting's line is waiting for an answer, and these are the people it could be for. */
   meeting?: { people: string[] } | null;
 }
@@ -99,7 +106,15 @@ export function pickDay(said: string, which: Plan['which'], now: Date): number |
 const FIXED = (t: GardenTask): Plan => ({ say: `${t.title} comes from your calendar, so its day changes there.`, ops: [] });
 
 /** Understands a plain request, or returns null. */
-export function understandHere(raw: string, c: Scene): Plan | null { return severalHere(raw, c) ?? oneHere(raw, c); }
+export function understandHere(raw: string, c: Scene): Plan | null { return severalHere(raw, c) ?? oneHere(raw, c) ?? (AGAIN.test(raw.trim()) ? sameAgain(raw, c) : null) ?? justAName(raw, c); }
+/** A view or a task by name alone, the way people type into a search box. */
+function justAName(raw: string, c: Scene): Plan | null {
+  const s = raw.trim().replace(/[.!?]+$/, '').toLowerCase().replace(/^(?:the|my) /, ''), view = ({ bubbles: 'bubbles', atoms: 'atoms', list: 'list', home: 'home', days: 'days', 'day by day': 'days' } as const)[s], area = areaCalled(s);
+  if (view && !(area && AREAS[area].name !== 'Home')) return { say: '', ops: [{ op: 'show', view }] };
+  if (area) return { say: `Everything that touches ${spoken(area)}.`, ops: [{ op: 'show', view: 'atoms', area }] };
+  const k = keys(s), t = k.length && words(s).length < 6 && !/^(?:and|also|or|but)\b/.test(s) ? match(s, c.tasks) : null;
+  return t && k.every((x) => keys(t.title).includes(x)) ? { say: 'Here it is.', ops: [{ op: 'read', id: t.id }] } : null;
+}
 
 const CHANGES = new Set<Op['op']>(['add', 'move', 'done', 'remove', 'steps', 'matters', 'pin', 'working']);
 /** "The invoice is done, move the gym to Friday and flag the brakes." Used only when every part is clear on its own. */
@@ -107,16 +122,81 @@ export function severalHere(raw: string, c: Scene): Plan | null {
   const parts = raw.split(/(?:[.;!?]\s+|,\s*(?:and\s+|then\s+|oh\s+|but\s+)*|\s+(?:and then|and also|and|then|but)\s+)/i).map((p) => p.replace(/^(?:(?:ok(?:ay)?|so|um+|uh+|oh|and|also|then|please)[,\s]+)+/i, '').trim()).filter(Boolean);
   if (parts.length < 2 || parts.length > 8) return null;
   const ops: Op[] = [], says: string[] = [];
-  let last = c.last;
+  let last = c.last, lastOp: Op | null = null;
   for (const part of parts) {
-    const plan = oneHere(part, { ...c, last, reading: false }) ?? addedHere(part, c.now);
+    const plan = oneHere(part, { ...c, last, lastOp: null, reading: false }) ?? sameAgain(part, { ...c, lastOp }) ?? addedHere(part, c.now);
     if (!plan || plan.which || plan.end || !plan.ops.length || plan.ops.some((o) => !CHANGES.has(o.op))) return null;
     ops.push(...plan.ops); says.push(plan.say);
     const on = plan.ops.at(-1);
+    lastOp = on;
     if ('id' in on) last = on.id;
   }
   if (ops.every((o) => o.op === 'add')) return null;
   return { ops, say: says.length === 2 ? says.join(' ') : `${count(ops.length)} sorted. Watch the list.` };
+}
+
+/** Only these words make a bare name mean "the same again". A name by itself is somebody looking for it. */
+const AGAIN = /^(?:and|also|plus)\b|\b(?:too|as well)[.!]?$/i;
+/** "And the invoice", right after something was done to another one. */
+function sameAgain(raw: string, c: Scene): Plan | null {
+  const o = c.lastOp, said = raw.trim().replace(/[.!?]+$/, '').replace(/^(?:(?:and|also|oh|plus|then)[,\s]+)+/i, '').replace(/\s+(?:too|as well|also)$/i, '');
+  if (!o || !('id' in o) || words(said).length > 6) return null;
+  const t = match(said, c.tasks.filter((x) => x.id !== o.id));
+  // The words have to be that one's name and nothing more, or this may be something new.
+  if (!t || !keys(said).every((k) => keys(t.title).includes(k))) return null;
+  if (o.op === 'move') return t.fixed ? FIXED(t) : { say: `${t.title}: ${o.day == null ? 'no date' : sayDay(o.day, c.now).replace(/^T(oday|omorrow)$/, 't$1')}.`, ops: [{ ...o, id: t.id }] };
+  if (o.op === 'done') return { say: doneLine(t), ops: [{ op: 'done', id: t.id }] };
+  if (o.op === 'remove') return { say: `${t.title} is gone.`, ops: [{ op: 'remove', id: t.id }] };
+  if (o.op === 'matters') return { say: `${t.title} ${o.yes ? 'is red now' : 'isn’t red anymore'}.`, ops: [{ ...o, id: t.id }] };
+  if (o.op === 'read') return { say: 'Here it is.', ops: [{ op: 'read', id: t.id }] };
+  return null;
+}
+
+/* ---------- how soon to act ---------- */
+/** Ways of asking that are finished the moment they make sense, and easy to take back. */
+const AT_ONCE = new Set<Op['op']>(['done', 'start', 'open', 'read', 'atom', 'home', 'show', 'set', 'undo', 'back', 'scroll', 'another', 'put-away', 'parts', 'meeting', 'matters', 'pin', 'working', 'mail', 'sort']);
+/** These often go on for a word or two: "to Friday", "to Friday morning". */
+const SHORTLY = new Set<Op['op']>(['move', 'steps', 'meet']);
+/** A phrase that plainly isn't over yet. */
+const HANGS = /(?:^|\s)(?:the|a|an|my|to|me|of|with|and|in|is|are|for|at|from|as|not|show|open|go|until|by|or|but|then)$/i;
+/** How long to wait, in ms, before doing what has been said so far. Null means it isn't an everyday command yet. */
+export function soonFor(raw: string, c: Scene, finished: boolean): number | null {
+  const said = raw.trim();
+  if (!said || (!finished && HANGS.test(said))) return null;
+  const plan = oneHere(said, c) ?? (AGAIN.test(said) ? sameAgain(said, c) : null);
+  if (!plan || plan.which) return null;
+  // Closing the talk, or deleting, waits until the sentence is over.
+  if (plan.end || plan.ops.some((o) => o.op === 'remove')) return finished ? 120 : null;
+  if (!plan.ops.length) return finished ? 120 : null;
+  const quick = plan.ops.every((o) => AT_ONCE.has(o.op));
+  if (!quick && !plan.ops.every((o) => AT_ONCE.has(o.op) || SHORTLY.has(o.op))) return finished ? 120 : null;
+  return finished ? 60 : quick ? 260 : 520;
+}
+const plainly = (s: string) => words(s).join(' ');
+const FILLING = /^(?:please|now|thanks?|thank you|for me|okay|ok|today|right now|then|off|up|yeah|yep|cool|great)?$/;
+/** What to make of words that came after a command was already carried out. */
+export function afterActing(acted: string, full: string, was: Scene, now: Scene): { how: 'same' } | { how: 'instead'; said: string } | { how: 'more'; said: string } {
+  const a = plainly(acted), f = plainly(full), ops = (s: string, c: Scene) => { const p = oneHere(s, c); return p && !p.which && p.ops.length ? JSON.stringify(p.ops) : null; };
+  if (f === a || (a.startsWith(f) && f)) return { how: 'same' };
+  const did = ops(acted, was), whole = ops(full, was);
+  if (f.startsWith(`${a} `)) {
+    const rest = full.trim().split(/\s+/).slice(acted.trim().split(/\s+/).length).join(' ').replace(/^[,.\s]+/, ''), plain = plainly(rest);
+    if (/^(?:and|then|also|plus|oh)\b/.test(plain) || ops(rest, now)) return { how: 'more', said: rest };
+    if (whole && whole !== did) return { how: 'instead', said: full };
+    return whole || FILLING.test(plain) ? { how: 'same' } : { how: 'more', said: rest };
+  }
+  // The same breath, heard differently.
+  return whole && whole !== did ? { how: 'instead', said: full } : { how: 'same' };
+}
+/** What pressing Enter would do, for the line that is still being typed. */
+export function peek(raw: string, c: Scene): string | null {
+  const plan = raw.trim().length > 2 && !HANGS.test(raw.trim()) ? understandHere(raw, c) : null, [o] = plan?.ops ?? [];
+  if (!plan || !o || plan.which) return null;
+  const t = 'id' in o ? c.tasks.find((x) => x.id === o.id) : null, name = t && `“${t.title}”`;
+  if (plan.ops.length > 1) return `${count(plan.ops.length)} at once`;
+  if (name) return o.op === 'done' ? `Cross off ${name}` : o.op === 'remove' ? `Delete ${name}` : o.op === 'read' || o.op === 'open' ? `Pull up ${name}` : o.op === 'start' ? `Start ${name}` : plan.say.replace(/\.$/, '');
+  if (o.op === 'show') return o.area ? `Show ${AREAS[o.area].name}` : `Go to ${{ home: 'the start', bubbles: 'Bubbles', atoms: 'Atoms', list: 'the list', days: 'day by day' }[o.view]}`;
+  return o.op === 'undo' ? 'Undo the last change' : o.op === 'back' ? 'Go back' : o.op === 'set' ? plan.say.replace(/\.$/, '') : null;
 }
 
 function oneHere(raw: string, c: Scene): Plan | null {
@@ -133,6 +213,8 @@ function oneHere(raw: string, c: Scene): Plan | null {
 
   // While something is held up, "okay" is about that and not about the talking.
   if (c.reading && /^(ok(ay)?|got it|cool|great|thanks?( you)?|close( it| that| this)?|(put|take) (it|that|this) (away|down)|i'm done( reading)?|done( reading)?|that's (good|all|it)|go away|next)$/.test(s)) return act('Put away.', { op: 'put-away' });
+  if (c.opened && /^(?:close|shut)(?: it| that| this| the sheet)?$|^(?:ok(?:ay)?|got it|i'm done|done)$/.test(s)) return act('', { op: 'put-away' });
+  if (c.back && /^(?:go |take me |move )?back(?: one| a step| up| to where i was)?$/.test(s)) return act('', { op: 'back' });
   if (/^(stop|stop listening|that's (all|it)|that is all|i'm done( talking)?|thanks?( you)?|bye|close)$/.test(s)) return { say: '', ops: [], end: true };
   if (/^(undo|undo (that|it)|put (it|that) back|never ?mind|go back|no,? undo.*)$/.test(s)) return act('', { op: 'undo' });
   if (c.meeting && (m = s.match(/^(?:(yes|yeah|yep|yup|right|correct|sure|ok|okay|no|nope|nah)\b[,\s]*)?(.*)$/))) {
@@ -157,6 +239,9 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if ((m = s.match(/^(?:take|move|bring) (.+?) out of (.+)$/))) { const area = areaCalled(m[1]), from = areaCalled(m[2]); if (area && from && AREAS[area].in === from) return act('', { op: 'part', how: 'in', area, into: null }); }
   if ((m = s.match(/^(?:rename|change the name of) (?:the |my )?(.+?)(?: (?:part|area))? (?:to|as) (.+)$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'name', area, name: m[2] }); }
   if ((m = s.match(/^(?:take|put|leave) (?:the )?(.+?) (?:out of|off|away from) (?:my|the) (?:life|parts(?: of (?:my )?life)?)$/) ?? s.match(/^(?:remove|delete|take out|put away|get rid of) (?:the |my )?(.+?) (?:part|area)(?: of (?:my )?life)?$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'off', area }); }
+  if ((m = s.match(/^(?:scroll|page|go|move|keep going|further)(?: (?:a bit|a little|all the way|further|on))*(?: (down|up|to the (?:top|bottom|end)))(?: (?:a bit|a little|more|please))*$/))) return act('', { op: 'scroll', to: /top/.test(m[1]) ? 'top' : /bottom|end/.test(m[1]) ? 'bottom' : m[1] as 'up' | 'down' });
+  if (/^(?:show me |see |give me )?(?:some )?more(?: of (?:them|it|those))?$|^(?:what else(?: is there| have i got)?|next page|keep going|the rest|show me the rest)$/.test(s)) return act('', { op: 'scroll', to: 'down' });
+  if (/^(?:something else|another one|a different one|not that one|skip(?: it| that| this)?|next one|give me another(?: one)?)$/.test(s)) return act('', { op: 'another' });
   if (/^(what'?s next|what next|what now|what (should|do) i do( now| next| first)?|where (do|should) i start|give me (one|a) (thing|task)|what matters( most)?( now)?|just one thing|i'm (stuck|overwhelmed))$/.test(s)) {
     const t = c.tasks.find((x) => !x.who), step = t && nextStep(t);
     return t ? act(`${t.title}.${step ? ` Start with “${step.title}”.` : ''}`, { op: 'home', id: t.id }) : act('Nothing needs you right now.', { op: 'show', view: 'home' });
@@ -196,7 +281,7 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if (/^(hide|lose|send away|get rid of|turn off) (the )?(creatures|monsters|friends|little guys|characters)$/.test(s)) return act('They’ve gone for a walk.', { op: 'set', key: 'friends', value: false });
   if (/^(bring back|show( me)?|where are) (the )?(creatures|monsters|friends|little guys|characters)$/.test(s)) return act('Here they are.', { op: 'set', key: 'friends', value: true });
   if (/^(stop moving|stop the (movement|motion|moving)|hold still|keep still|no (movement|motion))$/.test(s)) return act('Everything holds still.', { op: 'set', key: 'move', value: 0 });
-  if ((m = s.match(/^(?:show(?: me)?|open|go to|go|take me to|take me|see|let me see|switch to)(?: the| my)? (.+)$/))) {
+  if ((m = s.match(/^(?:show(?: me)?|what's in|what is in|open|pull up|bring up|go to|go|take me to|take me|see|let me see|switch to|back to)(?: the| my)? (.+)$/))) {
     const said = m[1], stuff = / (?:stuff|things|tasks)$/.test(said), called = areaCalled(said.replace(/ (?:stuff|things|tasks)$/, '')), area = called && (stuff || called !== 'home' || AREAS[called].name !== 'Home') ? called : null;
     if (area) return act(`Everything that touches ${spoken(area)}.`, { op: 'show', view: 'atoms', area });
     for (const [r, view] of VIEWS) if (r.test(said) && words(said).length < 5) return act('', { op: 'show', view });
@@ -220,6 +305,10 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if ((m = s.match(/^(?:i'm|i am|we're|we are) (?:now )?(?:working on|in the middle of) (.+?)(?: (?:now|right now|today))?$/))) {
     const t = about(m[1]);
     if (t) return act(`${t.title} is under Working on now.`, { op: 'working', id: t.id, yes: true });
+  }
+  if ((m = s.match(/^(?:cross|check|tick|scratch|strike|mark|knock|take) (.+?) off(?: (?:of )?(?:the|my) list| now)?$/) ?? s.match(/^(?:scratch|strike)(?: off| out)? (.+?)(?: (?:off|from) (?:the|my) list)?$/))) {
+    const t = about(m[1]);
+    if (t) return act(doneLine(t), { op: 'done', id: t.id });
   }
   if ((m = s.match(/^(?:i(?:'ve| have)? |we )?(?:just |already )*(?:finish(?:ed)?|completed?|blow up|cross off|knock out|did|done with|got done with|am done with|'m done with|mark|check off|tick off)(?: with)? (.+?)(?: (?:as )?(?:done|off|finished|complete))?$/)
     ?? s.match(/^(.+?) (?:is|are|got|has been) (?:all )?(?:done|finished|complete|handled|taken care of)$/) ?? s.match(/^i(?:'m| am) done with (.+)$/))) {

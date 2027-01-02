@@ -87,7 +87,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const [touched, setTouched] = useState<Map<string, number>>(() => new Map());
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const [reading, setReading] = useState<Reading | null>(null);
-  const last = useRef<string | null>(null), noteTimer = useRef<ReturnType<typeof setTimeout>>(), talkButton = useRef<HTMLButtonElement>(null);
+  const last = useRef<string | null>(null), lastOp = useRef<Op | null>(null), [first, setFirst] = useState(''), noteTimer = useRef<ReturnType<typeof setTimeout>>(), talkButton = useRef<HTMLButtonElement>(null);
   const [troupe] = useState(() => new Troupe());
 
   const calm = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -137,6 +137,30 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     setNote({ text, undo: canUndo });
     noteTimer.current = setTimeout(() => setNote(null), canUndo ? 7000 : 3800);
   }, []);
+  /** Where they have been, so "go back" works from anywhere. */
+  const trail = useRef<{ screen: Screen; shape: typeof shape; picked: AreaId | null; center: string | null }[]>([]), stepping = useRef(false);
+  useEffect(() => {
+    if (stepping.current) { stepping.current = false; return; }
+    const here = { screen, shape, picked, center }, before = trail.current.at(-1);
+    if (!before || before.screen !== screen || before.shape !== shape || before.picked !== picked || before.center !== center) trail.current = [...trail.current.slice(-19), here];
+  }, [screen, shape, picked, center]);
+  const wayBack = () => {
+    if (trail.current.length < 2) return false;
+    trail.current = trail.current.slice(0, -1);
+    const to = trail.current.at(-1);
+    if (to.screen === screen && to.shape === shape && to.picked === picked && to.center === center) return true;
+    stepping.current = true;
+    go(to.screen); setShape(to.shape); setFocus(to.picked); setCenter(to.center);
+    return true;
+  };
+  /** Moves whatever can move: a sheet, something held up, the list, or the next few lines beside the atoms. */
+  const scrollTo = (to: 'down' | 'up' | 'top' | 'bottom') => {
+    const el = [...(root?.querySelectorAll<HTMLElement>('.sheet, .reader .page, .reader, .lines') ?? [])].find((x) => x.scrollHeight > x.clientHeight + 4);
+    if (el) { const behavior = move === 0 || calm ? 'auto' as const : 'smooth' as const; if (to === 'top' || to === 'bottom') el.scrollTo({ top: to === 'top' ? 0 : el.scrollHeight, behavior }); else el.scrollBy({ top: el.clientHeight * (to === 'down' ? 0.75 : -0.75), behavior }); return true; }
+    const more = to === 'down' && root?.querySelector<HTMLButtonElement>('[data-more]');
+    if (more) more.click();
+    return !!more;
+  };
   const ripple = useCallback((ids: Iterable<string>) => { const n = Date.now(); setTouched(new Map([...ids].map((id) => [id, n]))); }, []);
 
   /* ---------- changing tasks ---------- */
@@ -219,7 +243,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const sceneRef = useRef({ tasks, now, center });
   sceneRef.current = { tasks, now, center: shown === 'atoms' || shown === 'focus' ? center : null };
   const looking = shown === 'bubbles' ? { soon: 'bubbles', days: 'day by day', list: 'the list' }[shape] : shown;
-  const scene = useCallback(() => ({ ...sceneRef.current, now: new Date(), last: last.current, looking, reading: !!reading, meeting: shown === 'meeting' && line ? { people: meeting.people } : null }), [looking, reading, shown, line, meeting]);
+  const scene = useCallback(() => ({ ...sceneRef.current, now: new Date(), last: last.current, looking, reading: !!reading, opened: !!open, back: !!open || !!reading || trail.current.length > 1, lastOp: lastOp.current, meeting: shown === 'meeting' && line ? { people: meeting.people } : null }), [looking, reading, open, shown, line, meeting]);
 
   /** Carries out what someone said, all at once, so one undo takes all of it back. */
   const carry = async (plan: Plan): Promise<{ say: string; undo: boolean } | null> => {
@@ -237,8 +261,13 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     }
     const heard = plan.ops.find((o): o is Extract<Op, { op: 'meet' }> => o.op === 'meet');
     if (heard) return meetAloud(heard.answer, heard.who);
-    if (plan.ops.some((o) => o.op === 'put-away')) { setReading(null); return { say: plan.say, undo: false }; }
+    if (plan.ops.some((o) => o.op === 'back')) { if (open || reading) { setOpen(null); setReading(null); return { say: '', undo: false }; } return { say: wayBack() ? '' : 'This is as far back as it goes.', undo: false }; }
+    const scroll = plan.ops.find((o): o is Extract<Op, { op: 'scroll' }> => o.op === 'scroll');
+    if (scroll) return { say: scrollTo(scroll.to) ? '' : 'That’s all of it.', undo: false };
+    if (plan.ops.some((o) => o.op === 'another')) { if (shown !== 'home') return { say: scrollTo('down') ? '' : 'That’s all of it.', undo: false }; setPick(null); setSkip((n) => n + 1); return { say: '', undo: false }; }
+    if (plan.ops.some((o) => o.op === 'put-away')) { setReading(null); setOpen(null); return { say: plan.say, undo: false }; }
     if (plan.ops.some((o) => o.op === 'mail')) { setOpen(null); setReading({ kind: 'mail' }); return { say: plan.say, undo: false }; }
+    if (plan.ops.some((o) => o.op === 'undo')) lastOp.current = null;
     if (plan.ops.some((o) => o.op === 'undo')) return { say: await putBack(), undo: false };
     const by = new Map(sceneRef.current.tasks.map((t) => [t.id, t])), at = new Date(), hit = new Set<string>(), glad = new Set<AreaId>();
     let changes = 0, moved = false, untied = false;
@@ -289,15 +318,18 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     else if (moved && !shows && shown !== 'atoms') { go('bubbles'); if (shape === 'days' && plan.ops.some((o) => (o.op === 'add' || o.op === 'move') && (o.day ?? 99) > 6)) setShape('soon'); }
     if (!plan.ops.some((o) => o.op === 'open')) setOpen(null);
     then.forEach((run) => run());
+    lastOp.current = plan.ops.at(-1) ?? null;
     const kept = [...hit].filter((id) => !gone.has(id));
     if (kept.length) { last.current = kept.at(-1); ripple(kept); }
     if (glad.size) troupe.cheer([...glad]); else if (changes) troupe.wave(mainArea(by.get(kept[0]) ?? ({ touches: [] } as GardenTask)));
     return { say: untied && changes <= 1 ? 'Those two can’t be tied together.' : plan.say || (changes ? 'Done.' : 'Here you go.'), undo: changes > 0 };
   };
-  const talk = useTalk({ makeEar, helper, allowed: settings.helper, loud: settings.loud, scene, carry, onAllow: (yes) => setSettings({ helper: yes }) });
+  const talk = useTalk({ makeEar, helper, allowed: settings.helper, loud: settings.loud, scene, carry, onAllow: (yes) => setSettings({ helper: yes }), takeBack: putBack });
   const talking = talk.state.open;
   const closeTalk = () => { talk.close(); requestAnimationFrame(() => talkButton.current?.focus({ preventScroll: true })); };
-  const startTalk = () => { setOpen(null); setReading(null); setNote(null); talk.start(); };
+  const startTalk = () => { setOpen(null); setReading(null); setNote(null); setFirst(''); talk.start(); };
+  /** The same line, for typing, with the microphone off. */
+  const startType = useCallback((letters = '') => { setNote(null); setFirst(letters || ' '); talk.start(false); }, [talk.start]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { troupe.thinking = talk.state.busy; troupe.listening = talking; if (!talk.state.busy) AREA_IDS.forEach((a) => troupe.pose(a, 'idle')); }, [troupe, talk.state.busy, talking]);
   const tries = useMemo(() => {
     if (shown === 'meeting' && line) return [line.who && !line.unclear ? 'Yes' : 'That’s mine', ...(meeting.people.length ? [`That’s ${(meeting.people.find((p) => p !== line.who) ?? meeting.people[0]).split(' ')[0]}’s`] : []), 'Leave it out'];
@@ -311,10 +343,15 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     const on = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && e.target.matches('input, textarea, select');
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); void putBack().then((t) => say(t)); }
+      // A letter with nothing else to go to starts the line, the way a search box does.
+      if (settings.letterOpens && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && /^[\p{L}]$/u.test(e.key) && !(e.target instanceof HTMLElement && e.target.closest('[role=dialog], [contenteditable=true]')) && !document.querySelector('.mm-garden .sheet')) {
+        const line = document.querySelector<HTMLInputElement>('.mm-garden .bar input');
+        if (line) line.focus({ preventScroll: true }); else { e.preventDefault(); startType(e.key); }
+      }
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  }, [putBack, say]);
+  }, [putBack, say, settings.letterOpens, startType]);
 
   // Esc walks back one step at a time. Sheets handle their own.
   const stepBack = useRef(() => {});
@@ -383,7 +420,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
               onLine={(words) => { const r = readMeeting(`Next steps\n- ${words}`, { now: fromKey(meeting.date), me: settings.me || null, people: meeting.people }); meets.change(meeting.id, (m) => ({ ...m, people: [...new Set([...m.people, ...r.people])], items: [...m.items, ...r.items] })); }}
               onBring={() => setOpen({ kind: 'meeting' })} onSee={() => { go('bubbles'); setShape('list'); }}
               onCopy={(who) => void copyWords(partOf({ title: meeting.title, items: meeting.items.filter((i) => i.answer === 'yes') }, who, now)).then(() => say(`Copied. Paste it to ${who.split(' ')[0]} whenever you like.`), () => say('I couldn’t copy that here.'))} />
-          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={own} task={centered} onCenter={setCenter} /> : <LifeView tasks={own} done={today} F={F} look={settings.look} dark={settings.light === 'evening'} still={move === 0 || calm} talking={talking} middle={settings.middle} only={focus} parts={parts} onParts={(at) => setOpen({ kind: 'parts', at })} touched={touched} onOnly={setFocus} onDone={(t) => finish(t, [])} onBack={(f) => void bringBack(f)} onClose={(id) => { last.current = id; setCenter(id); }} onMiddle={() => setOpen({ kind: 'middle' })} />)
+          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={own} task={centered} onCenter={setCenter} /> : <LifeView tasks={own} done={today} F={F} look={settings.look} dark={settings.light === 'evening'} still={move === 0 || calm} talking={talking} middle={settings.middle} only={focus} parts={parts} onParts={(at) => setOpen({ kind: 'parts', at })} touched={touched} onOnly={setFocus} onPoint={(id) => { last.current = id; }} onDone={(t) => finish(t, [])} onBack={(f) => void bringBack(f)} onClose={(id) => { last.current = id; setCenter(id); }} onMiddle={() => setOpen({ kind: 'middle' })} />)
           : !(shape === 'list' ? tasks.length + finished.length : own.length) ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
           : shape === 'list' ? <ListView {...view} tasks={tasks} finished={finished} still={move === 0} talking={talking} onDone={(t) => void finish(t)} onBack={(f) => void bringBack(f)} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
       </main>
@@ -393,8 +430,8 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
           {!talking && (note ? <p className="say">{note.text}{note.undo ? <button type="button" onClick={() => void putBack().then((t) => say(t))}>Undo</button> : <i />}</p>
             : hidden > 0 && <p className="say quiet">{shape === 'days' ? `${hidden} more with a later day or none` : `${hidden} more. Line them up to see everything`}<i /></p>)}
         </div>
-        {talking ? <TalkBar talk={{ ...talk, close: closeTalk }} tries={tries} gap={gap} aside={!F.small && (shown === 'atoms' || shown === 'meeting' || (shown === 'bubbles' && shape === 'list'))} onUndo={() => void putBack().then((t) => talk.answer(t))} />
-          : <div className="acts"><button ref={talkButton} type="button" className="go" onClick={startTalk}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" /></svg>Talk</button>{shown === 'meeting' ? line && <button type="button" onClick={() => setOpen({ kind: 'meeting' })}>Bring in another</button> : <><button type="button" onClick={() => setOpen({ kind: 'add' })}>Add a task</button><button type="button" onClick={openMeeting} aria-label={meets.waiting ? `Meeting, ${meets.waiting} waiting for your yes` : undefined}>Meeting{meets.waiting > 0 && <u className="count">{meets.waiting}</u>}</button></>}</div>}
+        {talking ? <TalkBar talk={{ ...talk, close: closeTalk }} tries={tries} gap={gap} first={first} aside={!F.small && (shown === 'atoms' || shown === 'meeting' || (shown === 'bubbles' && shape === 'list'))} onUndo={() => void putBack().then((t) => talk.answer(t))} />
+          : <div className="acts"><button ref={talkButton} type="button" className="go" onClick={startTalk}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" /></svg>Talk</button><button type="button" onClick={() => startType()}>Type</button>{shown === 'meeting' ? line && <button type="button" onClick={() => setOpen({ kind: 'meeting' })}>Bring in another</button> : <><button type="button" aria-label="Add a task" onClick={() => setOpen({ kind: 'add' })}><span className="wide">Add a task</span><span className="slim">Add</span></button><button type="button" onClick={openMeeting} aria-label={meets.waiting ? `Meeting, ${meets.waiting} waiting for your yes` : undefined}>Meeting{meets.waiting > 0 && <u className="count">{meets.waiting}</u>}</button></>}</div>}
       </div>
 
       {reading && (reading.kind === 'mail' || readTask) && <Reader key={reading.kind === 'mail' ? 'mail' : reading.id} task={readTask} now={now} friends={friends} talking={talking} onOpen={() => { setReading(null); setOpen({ kind: 'task', id: readTask.id }); }} onClose={() => setReading(null)} />}

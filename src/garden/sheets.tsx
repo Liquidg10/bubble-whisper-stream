@@ -227,6 +227,7 @@ export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastC
       <div className="space" />
       <Choice label="Letters" value={s.letters} options={[['look', 'Match the look'], ['legible', 'Extra clear letters']]} onPick={(letters) => onChange({ letters })} />
       <h2>Talking</h2>
+      <Choice label="Typing" value={s.letterOpens} options={[[true, 'Just start typing'], [false, 'Press Type first']]} onPick={(letterOpens) => onChange({ letterOpens })} /><div className="space" />
       {canSpeak() && <><Choice label="Answers when you talk" value={s.loud} options={[[false, 'Answers in words'], [true, 'Out loud too']]} onPick={(loud) => onChange({ loud })} /><div className="space" /></>}
       {helperNote && <Choice label="Longer sentences" value={s.helper === true} options={[[false, 'Plain requests only'], [true, 'AI helper too']]} onPick={(helper) => onChange({ helper })} />}
       <p className="small">{canListen ? 'Your browser turns speech into words, and some browsers send the sound to their maker to do it. ' : ''}Plain requests are worked out on this device.{helperNote ? ` ${helperNote.replace(/^That one needs the AI helper\. It sends/, 'The AI helper sends')}` : ''}</p>

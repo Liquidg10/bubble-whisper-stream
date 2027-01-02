@@ -198,6 +198,7 @@
 .mm-garden .heard p { margin: 0; text-wrap: balance; }
 .mm-garden .heard .live, .mm-garden .heard .ans { font-size: calc(20px*var(--fs)); font-weight: 700; line-height: 1.25; }
 .mm-garden .heard .said { color: var(--soft); font-size: calc(15px*var(--fs)); margin-bottom: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mm-garden .would kbd { font: inherit; font-size: .72em; padding: 3px 7px; margin-right: 4px; border-radius: 6px; border: 1.5px solid currentColor; vertical-align: .1em; }
 .mm-garden .ans.dots::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: garden-dots 1.4s steps(1) infinite; }
 @keyframes garden-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 .mm-garden .chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
@@ -464,6 +465,7 @@
 .mm-garden .cap button { min-height: 40px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .mm-garden[data-move="0"] :is(.because, .seat .round) { animation: none; }
 .mm-garden[data-move="0"] .job :is(.strike, .cols i, path) { transition: none; }
+.mm-garden.talking .life:not(.down) .cap { visibility: hidden; }
 .mm-garden .down .todo { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .mm-garden .down .cap { grid-column: 1/-1; margin: 0; padding: 7px 12px; font-size: calc(14px*var(--fs)); display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 52px; }
 .mm-garden .down .cap div { flex: none; }

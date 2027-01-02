@@ -55,11 +55,12 @@ export const browserEar: MakeEar = ({ onWords, onListening }) => {
 };
 
 export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
-export function speak(words: string) {
-  if (!canSpeak() || !words) return;
+export function speak(words: string, then?: () => void) {
+  if (!canSpeak() || !words) { then?.(); return; }
   window.speechSynthesis.cancel();
   const say = new SpeechSynthesisUtterance(words);
   say.rate = 0.98;
+  if (then) say.onend = then;
   window.speechSynthesis.speak(say);
 }
 export const hush = () => { if (canSpeak()) window.speechSynthesis.cancel(); };
