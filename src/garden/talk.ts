@@ -23,6 +23,7 @@ export type Op =
   | { op: 'set'; key: 'look'; value: LookId }
   | { op: 'set'; key: 'friends'; value: boolean }
   | { op: 'set'; key: 'move'; value: 0 | 1 | 2 }
+  | { op: 'meeting' } | { op: 'meet'; answer: 'yes' | 'no' | 'all'; who?: string }
   | { op: 'undo' } | { op: 'sort' } | { op: 'mail' } | { op: 'put-away' };
 export interface Plan {
   say: string; ops: Op[]; end?: boolean;
@@ -40,12 +41,14 @@ export interface Scene {
   looking: string;
   /** Something is being held up to read. */
   reading?: boolean;
+  /** A meeting's line is waiting for an answer, and these are the people it could be for. */
+  meeting?: { people: string[] } | null;
 }
 
 const STOP = new Set('a an the my to for of on in at is it that this and or with some all up out off get got do be task thing one'.split(' '));
 const words = (s: string) => s.toLowerCase().replace(/[’']/g, '').match(/[\p{L}\p{N}]+/gu) ?? [];
 const stem = (w: string) => w.replace(/(ies)$/, 'y').replace(/(ing|ed|es|s)$/, '').slice(0, 6);
-const keys = (s: string) => words(s).filter((w) => !STOP.has(w)).map(stem).filter(Boolean);
+export const keys = (s: string) => words(s).filter((w) => !STOP.has(w)).map(stem).filter(Boolean);
 
 /** The one task a phrase is about, or null when it could be several. */
 export function match(phrase: string, tasks: GardenTask[]): GardenTask | null {
@@ -76,7 +79,7 @@ const count = (n: number) => NUM[n] ?? `${n} things`;
 const areaNames = (t: GardenTask, sureOnly = false) => t.touches.filter((x) => x.sure || !sureOnly).map((x) => AREAS[x.area].name.toLowerCase());
 
 /** What to say when a task is finished. Only parts of life the person confirmed are named. */
-export const doneLine = (t: GardenTask) => areaNames(t, true).length ? `Done. That helped ${listOf(areaNames(t, true))}.` : 'Done.';
+export const doneLine = (t: GardenTask) => t.who ? `${t.who.split(' ')[0]} got it done.` : areaNames(t, true).length ? `Done. That helped ${listOf(areaNames(t, true))}.` : 'Done.';
 const daysAhead = (date: string, now: Date) => daysFrom(fromKey(date), lifeDay(now));
 type Unclear = ReturnType<typeof readThought>['unclear'];
 const whichOf = (u: Unclear, now: Date, pick: (day: number) => Plan): Plan['which'] => ({ ask: u.ask, days: u.days.map((k) => daysAhead(k, now)).map((day) => ({ day, name: sayExactDay(day, now) })), pick });
@@ -128,13 +131,22 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if (c.reading && /^(ok(ay)?|got it|cool|great|thanks?( you)?|close( it| that| this)?|(put|take) (it|that|this) (away|down)|i'm done( reading)?|done( reading)?|that's (good|all|it)|go away|next)$/.test(s)) return act('Put away.', { op: 'put-away' });
   if (/^(stop|stop listening|that's (all|it)|that is all|i'm done( talking)?|thanks?( you)?|bye|close)$/.test(s)) return { say: '', ops: [], end: true };
   if (/^(undo|undo (that|it)|put (it|that) back|never ?mind|go back|no,? undo.*)$/.test(s)) return act('', { op: 'undo' });
+  if (c.meeting && (m = s.match(/^(?:(yes|yeah|yep|yup|right|correct|sure|ok|okay|no|nope|nah)\b[,\s]*)?(.*)$/))) {
+    const no = /^n/.test(m[1] ?? ''), rest = m[2].replace(/^(?:(?:that's|it's) for|that's|that is|that one's|it's|it is|this is|this one's|give (?:it|that|this) to|(?:it|that) goes to|for|push it to|push it over to|make it)\s+/, '').replace(/(?:'s)?(?: (?:one|job|thing|got it|has it|can do it|will do it|is doing it))?$/, '');
+    const who = /^(?:mine|me|my|i|i'll do it|i've|i'll take it|i can do it|i'll)$/.test(rest) ? 'me' : rest && c.meeting.people.find((p) => [p.toLowerCase(), p.toLowerCase().split(' ')[0]].includes(rest));
+    if (/^(?:to )?(?:all|everything|all of (?:them|it|those)|the rest|add (?:them )?all|them all)$/.test(rest) && !no) return act('', { op: 'meet', answer: 'all' });
+    if (who) return act('', { op: 'meet', answer: 'yes', who });
+    if ((no && !rest) || /^(?:skip|leave|drop|lose)(?: (?:it|that|this)(?: one)?)?(?: out)?$|^not (?:this|that)(?: one)?$|^pass$/.test(rest)) return act('', { op: 'meet', answer: 'no' });
+    if ((m[1] && !rest) || /^(?:add it|do it|push it|keep it|sounds (?:good|right)|right|go ahead)$/.test(rest)) return act('', { op: 'meet', answer: 'yes' });
+  }
+  if (/^(?:bring in|add|start|open|show|show me|go through|go over|read|do|pull up|let's do|let's go through|what came out of|what's left from)(?: (?:a|the|my|that|this|some|another|last))* meetings?(?:'s)?(?: (?:notes?|assignments?|transcript|stuff|items))?$|^(?:the )?meeting (?:assignments|notes)$/.test(s)) return act('', { op: 'meeting' });
   if (/^(what'?s next|what next|what now|what (should|do) i do( now| next| first)?|where (do|should) i start|give me (one|a) (thing|task)|what matters( most)?( now)?|just one thing|i'm (stuck|overwhelmed))$/.test(s)) {
-    const t = c.tasks[0], step = t && nextStep(t);
+    const t = c.tasks.find((x) => !x.who), step = t && nextStep(t);
     return t ? act(`${t.title}.${step ? ` Start with “${step.title}”.` : ''}`, { op: 'home', id: t.id }) : act('Nothing needs you right now.', { op: 'show', view: 'home' });
   }
   if ((m = s.match(/^(?:what (?:do i have|have i got)|what's|what is|show me|read me|tell me)(?: what's)?(?: (?:happening|due|on|there|for|coming up))* ?(today|tomorrow|this week|(?:on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)$/))) {
     const week = /week/.test(m[1]), day = week ? null : dayOf(m[1]);
-    const its = c.tasks.filter((t) => (week ? t.level < 2 : t.day != null ? Math.max(0, t.day) === day : t.level === 0 && day === 0));
+    const its = c.tasks.filter((t) => !t.who && (week ? t.level < 2 : t.day != null ? Math.max(0, t.day) === day : t.level === 0 && day === 0));
     const where = week ? 'this week' : /today|tomorrow/.test(m[1]) ? m[1] : `on ${m[1].replace('on ', '').replace(/^./, (x) => x.toUpperCase())}`;
     return act(its.length ? `${count(its.length)} ${where}: ${its.length > 4 ? `${its.slice(0, 4).map((t) => t.title).join(', ')}, and ${its.length - 4} more` : listOf(its.map((t) => t.title))}.` : `Nothing ${where}.`,
       { op: 'show', view: week ? 'list' : day > 0 ? 'days' : 'bubbles', ids: its.map((t) => t.id) });

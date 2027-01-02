@@ -123,7 +123,7 @@ export function ListView({ tasks, finished, now, F, friends, touched, still, tal
                 <button type="button" className={`num ${t.matters ? 'red' : ''}`} aria-label={`Finish “${t.title}”`} title="Done with it" onClick={() => onDone(t)}>{n}</button>
                 <button type="button" className="what" onClick={() => onOpen(t.id)}>
                   <b>{t.title}</b>
-                  <span>{[t.pinned || t.day != null || t.level === 2 ? sayWhen(t, now) : '', sayLength(t.minutes), stepsDone(t) > 0 && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span>
+                  <span>{[t.who, t.pinned || t.day != null || t.level === 2 ? sayWhen(t, now) : '', sayLength(t.minutes), stepsDone(t) > 0 && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span>
                   <span className="sr-only">{[t.matters && 'needs more attention', isPersonal(t) && 'your own life', listOf(areasOf(t).map((a) => AREAS[a].name))].filter(Boolean).join(', ')}</span>
                 </button>
                 <span className="faces" aria-hidden="true">{areasOf(t).map((a) => <Face key={a} area={a} friends={friends} />)}</span>

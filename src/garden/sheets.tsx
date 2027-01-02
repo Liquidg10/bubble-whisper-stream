@@ -76,6 +76,10 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange
       <Words big value={t.title} label="What it’s called" onSave={(title) => { if (title) onChange({ title }); }} />
       <p>{[sayLength(t.minutes), isStarted(t) && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</p>
 
+      <h2>Who has it</h2>
+      <Words value={t.who ?? ''} label="Who has it" placeholder="You do. Type a name to hand it over." onSave={(who) => onChange({ who: who || null })} />
+      {t.who && <p>{t.who} has this one, so it stays out of your way, under Waiting on others. <button type="button" className="less" onClick={() => onChange({ who: null })}>It’s mine</button></p>}
+
       <h2>When</h2>
       {t.fixed ? <p>{sayWhen(t, now)}. It comes from your calendar, so its day changes there.</p> : <>
         <Choice label="When" value={Math.max(1, t.level) as Level} options={LEVELS.slice(1).map((n, i) => [(i + 1) as Level, n] as const)} onPick={(l) => { if (l !== Math.max(1, t.level)) onChange({ day: LEVEL_DAY[l], time: null }); }} />
@@ -224,8 +228,8 @@ export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastC
       {canSpeak() && <><Choice label="Answers when you talk" value={s.loud} options={[[false, 'Answers in words'], [true, 'Out loud too']]} onPick={(loud) => onChange({ loud })} /><div className="space" /></>}
       {helperNote && <Choice label="Longer sentences" value={s.helper === true} options={[[false, 'Plain requests only'], [true, 'AI helper too']]} onPick={(helper) => onChange({ helper })} />}
       <p className="small">{canListen ? 'Your browser turns speech into words, and some browsers send the sound to their maker to do it. ' : ''}Plain requests are worked out on this device.{helperNote ? ` ${helperNote.replace(/^That one needs the AI helper\. It sends/, 'The AI helper sends')}` : ''}</p>
-      <h2>The rest of Mind Manual</h2>
-      <nav className="rest" aria-label="The rest of Mind Manual"><Link to="/calendar">Calendar</Link><Link to="/reminders">Reminders</Link><Link to="/reflection">Reflect</Link><Link to="/search">Search</Link><Link to="/settings">Settings</Link></nav>
+      <h2>The rest of the app</h2>
+      <nav className="rest" aria-label="The rest of the app"><Link to="/calendar">Calendar</Link><Link to="/reminders">Reminders</Link><Link to="/reflection">Reflect</Link><Link to="/search">Search</Link><Link to="/settings">Settings</Link></nav>
       <div className="ends"><button type="button" onClick={onFolds}>Where each view went</button>{onOldHome && <button type="button" onClick={onOldHome}>Use the old home</button>}</div>
     </Sheet>
   );

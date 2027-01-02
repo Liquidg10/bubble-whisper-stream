@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AREAS, AREA_IDS, CREATURES, faceUrl, LOOKS, sceneUrl, type AreaId } from './areas';
 import type { Helper } from './helper';
 import { FRIEND_ORDER, frameOf, friendSpot, layBubbles } from './layout';
-import { areasOf, changeBubble, firstStep, isStarted, listOf, mainArea, newBubble, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
+import { areasOf, changeBubble, firstStep, isStarted, listOf, mainArea, newBubble, daysFrom, sayDay, sayWhen, stepsDone, tieBubbles, touchBubble, untieBubble, type Change, type GardenTask, type NewTask } from './model';
 import { Face, LookContext, startedWordOf } from './pieces';
 import { useGardenSettings, type GardenSettings } from './settings';
 import { AddSheet, FoldsSheet, SortSheet, TaskSheet, YoursSheet } from './sheets';
@@ -14,18 +14,24 @@ import { Troupe } from './troupe';
 import { useGardenTasks, type Draft, type Undone } from './useGardenTasks';
 import { Reader, type Reading } from './Reader';
 import { celebrate, type From } from './celebrate';
+import { ME, partOf, readMeeting, sameName } from './meeting';
+import { MeetingSheet, MeetingView } from './MeetingView';
+import { NAME } from './name';
+import { fromKey, lifeDay } from './thinking';
+import { readyIn } from './table';
+import { useMeetings, waitingIn, type Item } from './useMeetings';
 import { useReturn } from './useReturn';
 import { useTalk } from './useTalk';
 import { AtomsView, BubblesView, DaysView, FocusView, HomeView, ListView, OneAtomView, type Moved, type ViewProps } from './views';
 import './garden.css';
 
-type Screen = 'home' | 'bubbles' | 'atoms' | 'focus';
-type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
+type Screen = 'home' | 'bubbles' | 'atoms' | 'focus' | 'meeting';
+type Open = { kind: 'task'; id: string } | { kind: 'add' } | { kind: 'meeting' } | { kind: 'yours' } | { kind: 'folds' } | { kind: 'sort'; ids: string[]; at: number };
 const SORT_AT_ONCE = 5;
 const UNDONE: Record<Undone, string> = { back: 'Put back.', none: 'There’s nothing to put back.', changed: 'That one has changed since, so I left it alone.', failed: 'That didn’t save. Nothing changed, so try it again.' };
 /** A reload this soon after a change still offers to undo it. */
 const JUST_NOW = 10 * 60_000;
-const screenOf = (hash: string): Screen => (hash === '#bubbles' ? 'bubbles' : hash === '#atoms' ? 'atoms' : 'home');
+const screenOf = (hash: string): Screen => (hash === '#bubbles' ? 'bubbles' : hash === '#atoms' ? 'atoms' : hash === '#meeting' ? 'meeting' : 'home');
 
 function useSize() {
   const [size, setSize] = useState(() => ({ W: window.innerWidth, H: window.innerHeight }));
@@ -75,7 +81,12 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const shown: Screen = screen === 'focus' && !centered ? 'home' : screen;
   const inBox = shown !== 'atoms' && !(shown === 'bubbles' && shape === 'list' && F.small);
   const most = settings.crowd === 'few' ? 5 : settings.crowd === 'some' ? 8 : 999;
-  const some = useMemo(() => tasks.slice(0, most), [tasks, most]);
+  /** Somebody else's part waits at the end of the list, out of the way everywhere else. */
+  const own = useMemo(() => tasks.filter((t) => !t.who), [tasks]);
+  const some = useMemo(() => own.slice(0, most), [own, most]);
+  const meets = useMeetings(), [atLine, setAtLine] = useState<string | null>(null);
+  const meeting = meets.meetings.find((m) => m.items.some((i) => i.id === atLine && i.answer !== 'yes')) ?? meets.meetings.find((m) => waitingIn(m).length) ?? meets.meetings[0] ?? null;
+  const line = meeting?.items.find((i) => i.id === atLine && i.answer !== 'yes') ?? waitingIn(meeting)[0] ?? null;
 
   useEffect(() => loadGardenFonts(document), []);
 
@@ -116,7 +127,13 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const save = useCallback(async (edit: (d: Draft) => void, words: string | null, then?: () => void, quietly = 'A small change.') => {
     if (await change(edit, words ?? quietly)) { then?.(); if (words) say(words, true); } else say('That didn’t save. Nothing changed, so try it again.');
   }, [change, say]);
-  const putBack = useCallback(async () => UNDONE[await undo()], [undo]);
+  const { meetings, reopen } = meets;
+  const putBack = useCallback(async () => {
+    const had = meetings.flatMap((m) => m.items.flatMap((i) => (i.task && bubble(i.task) ? [i.task] : []))), how = UNDONE[await undo()];
+    // A yes that was taken back waits in the meeting again.
+    reopen(had.filter((id) => !bubble(id)));
+    return how;
+  }, [undo, meetings, reopen, bubble]);
   const edit = (id: string, how: Change, words: string | null = null, then?: () => void) => save((d) => { const b = d.get(id); if (b) d.put(changeBubble(b, how, new Date())); }, words, then, `${how.pin ? 'Pinned' : how.pin === false ? 'Unpinned' : 'Changed'} “${bubble(id)?.content?.split('\n')[0] ?? 'a task'}”.`);
   /** Where these are on the screen right now, so they can leave from there. The middle when they aren't. */
   const placesOf = (ids: string[]): From[] => ids.map((id) => {
@@ -133,11 +150,40 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   };
   const add = (t: NewTask) => { const b = newBubble(t, new Date()); return save((d) => d.put(b), `Added. ${t.day == null ? 'No date, so it rests at the bottom.' : `${sayDay(t.day, now)}.`}`, () => { go('bubbles'); setShape('soon'); ripple([b.id]); troupe.cheer(t.areas ?? []); }); };
   /** Clears the days that went by while they were away. The tasks stay, resting at the bottom. */
-  const gone = tasks.filter((t) => t.day < 0 && !t.fixed && !t.pinned);
+  const gone = own.filter((t) => t.day < 0 && !t.fixed && !t.pinned);
   const letGo = () => save((d) => gone.forEach((t) => { const b = d.get(t.id); if (b) d.put(changeBubble(b, { day: null, time: null }, new Date())); }), 'Those days are let go. The tasks rest at the bottom.', settleIn);
   const bringBack = (f: { id: string; title: string }) => edit(f.id, { done: false }, `${f.title} is back.`, () => ripple([f.id]));
+
+  /* ---------- a meeting ---------- */
+  const openMeeting = () => { if (meets.waiting) go('meeting'); else { setReading(null); setOpen({ kind: 'meeting' }); } };
+  /** The yes. Each line becomes a task, all together, so one undo takes them back. Nobody else is told. */
+  const agree = async (items: Item[]): Promise<{ text: string; ok: boolean }> => {
+    const at = new Date(), from = meeting, when = new Date(fromKey(from.date)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    const made = items.map((i) => {
+      const day = i.date ? daysFrom(fromKey(i.date), lifeDay(at)) : null, said = i.heard ? `\n\n${i.by ? `${i.by === ME ? 'You' : i.by}: ` : ''}“${i.heard}”` : '';
+      return { i, day, b: newBubble({ title: i.title, day: day != null && day < -14 ? null : day, time: i.time, minutes: i.minutes, who: i.who === ME ? null : i.who, notes: `From ${from.title}, ${when}.${said}` }, at) };
+    });
+    const [one] = made, others = [...new Set(items.filter((i) => i.who !== ME).map((i) => i.who.split(' ')[0]))];
+    const text = made.length > 1 ? `${made.length} added.${others.length ? ` ${listOf(others)} ${others.length === 1 ? 'hasn’t' : 'haven’t'} been sent anything.` : ''}` : others.length ? `That one’s with ${others[0]}. Nothing was sent.` : `Yours. ${one.day == null ? 'No day, so it rests at the bottom.' : `${sayDay(one.day, now)}.`}`;
+    if (!(await change((d) => made.forEach(({ b }) => d.put(b)), text))) return { text: 'That didn’t save. Nothing changed, so try it again.', ok: false };
+    made.forEach(({ i, b }) => meets.set(from.id, i.id, { answer: 'yes', task: b.id }));
+    setAtLine(null); ripple(made.map(({ b }) => b.id));
+    return { text, ok: true };
+  };
+  const leaveOut = (i: Item) => { meets.set(meeting.id, i.id, { answer: 'no' }); setAtLine(null); };
+  /** What someone said about the line in the middle. */
+  const meetAloud = async (answer: 'yes' | 'no' | 'all', who?: string): Promise<{ say: string; undo: boolean }> => {
+    if (!line) return { say: 'Every line has its answer.', undo: false };
+    if (answer === 'no') { leaveOut(line); return { say: 'Left out.', undo: false }; }
+    const ready = readyIn(waitingIn(meeting)), it = who ? { ...line, who } : line;
+    if (who) meets.set(meeting.id, line.id, { who });
+    if (answer === 'all' ? !ready.length : !it.who) return { say: 'Who is that one for?', undo: false };
+    if (answer === 'yes' && it.unclear) return { say: `${it.unclear.ask} Press the one you mean.`, undo: false };
+    const { text, ok } = await agree(answer === 'all' ? ready : [it]);
+    return { say: text, undo: ok };
+  };
   const beginSort = () => {
-    const ids = tasks.filter((t) => t.unsorted).slice(0, SORT_AT_ONCE).map((t) => t.id);
+    const ids = own.filter((t) => t.unsorted).slice(0, SORT_AT_ONCE).map((t) => t.id);
     if (ids.length) setOpen({ kind: 'sort', ids, at: 0 }); else { setOpen(null); say('Everything already has its place.'); }
   };
   const sortOne = (id: string, matters: boolean, soon: boolean) => {
@@ -154,12 +200,15 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const sceneRef = useRef({ tasks, now, center });
   sceneRef.current = { tasks, now, center: shown === 'atoms' || shown === 'focus' ? center : null };
   const looking = shown === 'bubbles' ? { soon: 'bubbles', days: 'day by day', list: 'the list' }[shape] : shown;
-  const scene = useCallback(() => ({ ...sceneRef.current, now: new Date(), last: last.current, looking, reading: !!reading }), [looking, reading]);
+  const scene = useCallback(() => ({ ...sceneRef.current, now: new Date(), last: last.current, looking, reading: !!reading, meeting: shown === 'meeting' && line ? { people: meeting.people } : null }), [looking, reading, shown, line, meeting]);
 
   /** Carries out what someone said, all at once, so one undo takes all of it back. */
   const carry = async (plan: Plan): Promise<{ say: string; undo: boolean } | null> => {
     if (plan.end) { closeTalk(); return null; }
     if (plan.ops.some((o) => o.op === 'sort')) { closeTalk(); beginSort(); return null; }
+    if (plan.ops.some((o) => o.op === 'meeting')) { if (!meets.waiting) { closeTalk(); openMeeting(); return null; } go('meeting'); return { say: 'Say yes, no, or whose it is.', undo: false }; }
+    const heard = plan.ops.find((o): o is Extract<Op, { op: 'meet' }> => o.op === 'meet');
+    if (heard) return meetAloud(heard.answer, heard.who);
     if (plan.ops.some((o) => o.op === 'put-away')) { setReading(null); return { say: plan.say, undo: false }; }
     if (plan.ops.some((o) => o.op === 'mail')) { setOpen(null); setReading({ kind: 'mail' }); return { say: plan.say, undo: false }; }
     if (plan.ops.some((o) => o.op === 'undo')) return { say: await putBack(), undo: false };
@@ -223,9 +272,10 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
   const startTalk = () => { setOpen(null); setReading(null); setNote(null); talk.start(); };
   useEffect(() => { troupe.thinking = talk.state.busy; troupe.listening = talking; if (!talk.state.busy) AREA_IDS.forEach((a) => troupe.pose(a, 'idle')); }, [troupe, talk.state.busy, talking]);
   const tries = useMemo(() => {
-    const later = tasks.find((t) => !t.fixed && t.matters && t.level === 1) ?? tasks.find((t) => !t.fixed && t.level === 1), today = tasks.find((t) => t.level === 0);
+    if (shown === 'meeting' && line) return [line.who && !line.unclear ? 'Yes' : 'That’s mine', ...(meeting.people.length ? [`That’s ${(meeting.people.find((p) => p !== line.who) ?? meeting.people[0]).split(' ')[0]}’s`] : []), 'Leave it out'];
+    const later = own.find((t) => !t.fixed && t.matters && t.level === 1) ?? own.find((t) => !t.fixed && t.level === 1), today = own.find((t) => t.level === 0);
     return tasks.length ? ['What’s next?', later && `Move “${later.title}” to next Monday`, tasks.length > 3 ? 'Go down my list' : today && `Mark “${today.title}” as done`].filter((x): x is string => !!x && x.length < 64) : ['Remind me to call the dentist tomorrow', 'I need to pay the water bill Friday'];
-  }, [tasks]);
+  }, [tasks, own, shown, line, meeting]);
 
   // Right after a reload, the last change can still be taken back from where it was.
   useEffect(() => { if (lastChange && Date.now() - lastChange.at < JUST_NOW) say(`Last change: ${lastChange.words}`, true); /* once, on opening */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -240,14 +290,14 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
 
   // Esc walks back one step at a time. Sheets handle their own.
   const stepBack = useRef(() => {});
-  stepBack.current = () => { if (open) return; if (reading) setReading(null); else if (talking) closeTalk(); else if (shown === 'focus') go('home'); else if (center) setCenter(null); };
+  stepBack.current = () => { if (open) return; if (reading) setReading(null); else if (talking) closeTalk(); else if (shown === 'focus' || shown === 'meeting') go('home'); else if (center) setCenter(null); };
   useEffect(() => { const on = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) stepBack.current(); }; window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on); }, []);
 
   const view: ViewProps = { tasks: some, now, F, look: settings.look, friends, touched, onOpen: (id) => { last.current = id; setOpen({ kind: 'task', id }); } };
   const readTask = reading?.kind === 'task' ? tasks.find((t) => t.id === reading.id) ?? null : null;
   const openTask = open?.kind === 'task' ? tasks.find((t) => t.id === open.id) : null, sorting = open?.kind === 'sort' ? tasks.find((t) => t.id === open.ids[open.at]) : null;
-  const hidden = shown === 'bubbles' && shape === 'soon' ? tasks.length - Math.min(some.length, some.length ? layBubbles(some, F).spots.length : 0) : shown === 'bubbles' && shape === 'days' ? tasks.filter((t) => t.day == null || t.day > 6).length : 0;
-  const friendsUp = friends && inBox && !(shown === 'bubbles' && shape === 'list');
+  const hidden = shown === 'bubbles' && shape === 'soon' ? own.length - Math.min(some.length, some.length ? layBubbles(some, F).spots.length : 0) : shown === 'bubbles' && shape === 'days' ? own.filter((t) => t.day == null || t.day > 6).length : 0;
+  const friendsUp = friends && inBox && shown !== 'meeting' && !(shown === 'bubbles' && shape === 'list');
   const gap = friendsUp ? Math.round(F.friend * 1.14) + 14 : F.small && shown === 'atoms' && centered ? Math.round(H * 0.4) : 0;
   const down = shown === 'atoms', scenery = settings.look === 'plain' ? null : (layer: 'A' | 'B' | 'C' | 'X') => ({ backgroundImage: `url(${sceneUrl(settings.look, F.portrait, down, layer)})` });
   const greet = (a: AreaId) => {
@@ -264,7 +314,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
       <div className="box" aria-hidden="true">
         {scenery && (down ? <div className="layer flatlayer" style={scenery('X')} /> : <><div className="layer lA" style={scenery('A')} /><div className="layer lB" style={scenery('B')} /></>)}
       </div>
-      {friends && inBox && (
+      {friends && inBox && shown !== 'meeting' && (
         <div className="friends">
           {FRIEND_ORDER.map((a, i) => <button key={a} type="button" className="friend" tabIndex={-1} aria-hidden="true" style={friendSpot(i, F)} onClick={() => greet(a)}><img alt="" src={faceUrl(a)} ref={(img) => troupe.hold(a, img)} style={{ '--t': `${3.4 + a.length * 0.3}s` } as React.CSSProperties} /></button>)}
         </div>
@@ -272,7 +322,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
       <div className="box front" aria-hidden="true">{scenery && !down && <div className="layer lC" style={scenery('C')} />}<div className="dusk" /></div>
 
       <header className="top">
-        <button type="button" className="name" onClick={() => go('home')} aria-current={shown === 'home' ? 'page' : undefined}><span className="wide">Mind Manual</span><span className="slim">Home</span></button>
+        <button type="button" className="name" onClick={() => go('home')} aria-current={shown === 'home' ? 'page' : undefined}><span className="wide">{NAME}</span><span className="slim">Home</span></button>
         <nav aria-label="Views">
           <button type="button" aria-current={shown === 'bubbles' ? 'page' : undefined} onClick={() => go('bubbles')}>Bubbles</button>
           <button type="button" aria-current={shown === 'atoms' ? 'page' : undefined} onClick={() => { setCenter(null); go('atoms'); }}>Atoms</button>
@@ -295,12 +345,18 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
         </div>
       )}
 
-      <main className="stage" aria-label={{ home: 'One thing to do', bubbles: 'Bubbles', atoms: 'Atoms', focus: 'One step at a time' }[shown]}>
+      <main className="stage" aria-label={{ home: 'One thing to do', bubbles: 'Bubbles', atoms: 'Atoms', focus: 'One step at a time', meeting: 'From the meeting' }[shown]}>
         {loading && !tasks.length ? <p className="sr-only" role="status">Opening your tasks</p>
-          : shown === 'home' ? <HomeView {...view} tasks={tasks} pick={pick} skip={skip} onStart={(id) => { settleIn(); setCenter(id); setScreen('focus'); if (!isStarted(tasks.find((t) => t.id === id))) void edit(id, { working: true }); }} onElse={() => { setPick(null); setSkip((n) => n + 1); }} onLook={() => go('bubbles')} onAdd={() => setOpen({ kind: 'add' })} onTalk={startTalk} back={back} onLetGo={gone.length ? () => void letGo() : null} />
+          : shown === 'home' ? <HomeView {...view} tasks={own} pick={pick} skip={skip} onStart={(id) => { settleIn(); setCenter(id); setScreen('focus'); if (!isStarted(tasks.find((t) => t.id === id))) void edit(id, { working: true }); }} onElse={() => { setPick(null); setSkip((n) => n + 1); }} onLook={() => go('bubbles')} onAdd={() => setOpen({ kind: 'add' })} onTalk={startTalk} back={back} onLetGo={gone.length ? () => void letGo() : null} />
           : shown === 'focus' ? <FocusView task={centered} F={F} look={settings.look} onStep={(id) => void edit(centered.id, { steps: centered.steps.map((s) => (s.id === id ? { ...s, done: true } : s)) }, null, () => troupe.cheer(areasOf(centered).slice(0, 1)))} onDone={() => void finish(centered)} onStop={() => go('home')} />
-          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={tasks} task={centered} onCenter={setCenter} /> : <AtomsView {...view} tasks={tasks} focus={focus} onFocus={setFocus} onOpen={(id) => { last.current = id; setCenter(id); }} />)
-          : !tasks.length && !(shape === 'list' && finished.length) ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
+          : shown === 'meeting' ? <MeetingView meeting={meeting} item={line} tasks={tasks} now={now} F={F} look={settings.look} still={move === 0}
+              onYes={(items) => void agree(items).then(({ text, ok }) => say(text, ok))} onNo={leaveOut} onPick={setAtLine} onChange={(i, part) => meets.set(meeting.id, i.id, part)}
+              onPerson={(name) => { const n = name.replace(/\s+/g, ' ').slice(0, 40), had = meeting.people.find((p) => sameName(p, n)); meets.change(meeting.id, (m) => ({ ...m, people: had ? m.people : [...m.people, n], items: m.items.map((i) => (i.id === line?.id ? { ...i, who: had ?? n } : i)) })); }}
+              onLine={(words) => { const r = readMeeting(`Next steps\n- ${words}`, { now: fromKey(meeting.date), me: settings.me || null, people: meeting.people }); meets.change(meeting.id, (m) => ({ ...m, people: [...new Set([...m.people, ...r.people])], items: [...m.items, ...r.items] })); }}
+              onBring={() => setOpen({ kind: 'meeting' })} onSee={() => { go('bubbles'); setShape('list'); }}
+              onCopy={(who) => void navigator.clipboard.writeText(partOf({ title: meeting.title, items: meeting.items.filter((i) => i.answer === 'yes') }, who, now)).then(() => say(`Copied. Paste it to ${who.split(' ')[0]} whenever you like.`), () => say('I couldn’t copy that here.'))} />
+          : shown === 'atoms' ? (centered ? <OneAtomView {...view} tasks={own} task={centered} onCenter={setCenter} /> : <AtomsView {...view} tasks={own} focus={focus} onFocus={setFocus} onOpen={(id) => { last.current = id; setCenter(id); }} />)
+          : !(shape === 'list' ? tasks.length + finished.length : own.length) ? <div className="next" style={{ top: H * 0.3 }}><h1>Nothing here yet</h1><p>Add something and it floats: higher is sooner, bigger takes longer.</p></div>
           : shape === 'list' ? <ListView {...view} tasks={tasks} finished={finished} still={move === 0} talking={talking} onDone={(t) => void finish(t)} onBack={(f) => void bringBack(f)} /> : shape === 'days' ? <DaysView {...view} onMove={moveTo} /> : <BubblesView {...view} onMove={moveTo} />}
       </main>
 
@@ -309,8 +365,8 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
           {!talking && (note ? <p className="say">{note.text}{note.undo ? <button type="button" onClick={() => void putBack().then((t) => say(t))}>Undo</button> : <i />}</p>
             : hidden > 0 && <p className="say quiet">{shape === 'days' ? `${hidden} more with a later day or none` : `${hidden} more. Line them up to see everything`}<i /></p>)}
         </div>
-        {talking ? <TalkBar talk={{ ...talk, close: closeTalk }} tries={tries} gap={gap} aside={!F.small && (shown === 'atoms' || (shown === 'bubbles' && shape === 'list'))} onUndo={() => void putBack().then((t) => talk.answer(t))} />
-          : <div className="acts"><button ref={talkButton} type="button" className="go" onClick={startTalk}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" /></svg>Talk</button><button type="button" onClick={() => setOpen({ kind: 'add' })}>Add a task</button></div>}
+        {talking ? <TalkBar talk={{ ...talk, close: closeTalk }} tries={tries} gap={gap} aside={!F.small && (shown === 'atoms' || shown === 'meeting' || (shown === 'bubbles' && shape === 'list'))} onUndo={() => void putBack().then((t) => talk.answer(t))} />
+          : <div className="acts"><button ref={talkButton} type="button" className="go" onClick={startTalk}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" /></svg>Talk</button>{shown === 'meeting' ? line && <button type="button" onClick={() => setOpen({ kind: 'meeting' })}>Bring in another</button> : <><button type="button" onClick={() => setOpen({ kind: 'add' })}>Add a task</button><button type="button" onClick={openMeeting} aria-label={meets.waiting ? `Meeting, ${meets.waiting} waiting for your yes` : undefined}>Meeting{meets.waiting > 0 && <u className="count">{meets.waiting}</u>}</button></>}</div>}
       </div>
 
       {reading && (reading.kind === 'mail' || readTask) && <Reader key={reading.kind === 'mail' ? 'mail' : reading.id} task={readTask} now={now} friends={friends} talking={talking} onOpen={() => { setReading(null); setOpen({ kind: 'task', id: readTask.id }); }} onClose={() => setReading(null)} />}
@@ -322,6 +378,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
         onTie={(id) => void save((d) => { const a = d.get(openTask.id), b = d.get(id), tied = a && b && tieBubbles(a, b, d.all(), ''); if (tied) d.put(tied); else say('Those two can’t be tied together.'); }, null)}
         onRead={() => { setOpen(null); setReading({ kind: 'task', id: openTask.id }); }} onDone={() => void finish(openTask)} onRemove={() => void remove(openTask)} onAtom={() => { setCenter(openTask.id); setFocus(null); go('atoms'); }} onOpen={(id) => setOpen({ kind: 'task', id })} />}
       {open?.kind === 'add' && <AddSheet now={now} look={settings.look} friends={friends} inside={root} onAdd={(t) => { setOpen(null); void add(t); }} onTalk={startTalk} onClose={() => setOpen(null)} />}
+      {open?.kind === 'meeting' && <MeetingSheet now={now} me={settings.me} inside={root} onClose={() => setOpen(null)} onUse={(r, me) => { if (me) setSettings({ me }); meets.add(r); setAtLine(r.items[0].id); setOpen(null); go('meeting'); }} />}
       {sorting && open?.kind === 'sort' && <SortSheet key={sorting.id} task={sorting} at={open.at + 1} of={open.ids.length} look={settings.look} inside={root} onAnswer={(m, s) => void sortOne(sorting.id, m, s)} onClose={() => setOpen(null)} />}
       {open?.kind === 'yours' && <YoursSheet lastChange={lastChange?.words ?? null} onUndo={() => void putBack().then((t) => { setOpen(null); say(t); })} settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
       {open?.kind === 'folds' && <FoldsSheet inside={root} onClose={() => setOpen(null)} />}

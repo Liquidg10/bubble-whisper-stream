@@ -60,12 +60,14 @@ export interface GardenTask {
   unsorted: boolean;
   /** Belongs to a calendar event, so its day changes there. */
   fixed: boolean;
+  /** Somebody else has this one. Null when it's the person's own. */
+  who: string | null;
   /** Sideways place, 0 to 1. Up and down belongs to time. */
   x: number;
 }
 
 /** The garden's own small record, kept inside the bubble's metadata. */
-interface GardenNote { pin?: boolean; working?: boolean; x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean }
+interface GardenNote { pin?: boolean; working?: boolean; x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean; who?: string }
 const noteOf = (task: Pick<Task, 'metadata'>): GardenNote => {
   const note = task.metadata?.garden as unknown;
   return note && typeof note === 'object' && !Array.isArray(note) ? note as GardenNote : {};
@@ -138,7 +140,8 @@ export function readGardenTask(bubble: Bubble, now: Date): GardenTask {
     working: typeof note.working === 'boolean' ? note.working : null,
     notes: [(bubble.content ?? '').split('\n').slice(1).join('\n'), bubble.caption ?? ''].map((s) => s.trim()).filter(Boolean).join('\n\n'),
     pinned: !!note.pin,
-    unsorted: !matrix && !date && !horizon,
+    who: typeof note.who === 'string' && note.who.trim() ? note.who.trim() : null,
+    unsorted: !matrix && !date && !horizon && !note.who,
     x: finite(note.x) ? Math.max(0, Math.min(1, note.x)) : restingX(bubble.id),
   };
 }
@@ -146,7 +149,7 @@ export function readGardenTask(bubble: Bubble, now: Date): GardenTask {
 /** How high a task hangs in Bubbles. Atoms and the list always go by the date. */
 export const placeOf = (t: GardenTask): Level => (t.pinned ? 0 : t.level);
 // Something for today comes before something whose day has gone by, so a return never opens on old news.
-const rank = (t: GardenTask) => (t.pinned ? -1000 : 0) + (t.day != null ? Math.max(t.day, 0) * 10 + (t.day < 0 ? 1 : 0) : [4, 45, 160, 900][t.level]) - (t.matters ? 5 : 0) - (isStarted(t) ? 2 : 0);
+const rank = (t: GardenTask) => (t.who ? 5000 : 0) + (t.pinned ? -1000 : 0) + (t.day != null ? Math.max(t.day, 0) * 10 + (t.day < 0 ? 1 : 0) : [4, 45, 160, 900][t.level]) - (t.matters ? 5 : 0) - (isStarted(t) ? 2 : 0);
 
 /** Every open task, soonest first, with the ties between them filled in both ways. */
 export function readGarden(bubbles: readonly Bubble[], now: Date): GardenTask[] {
@@ -194,12 +197,12 @@ export const isStarted = (t: GardenTask) => t.working ?? (t.steps.some((s) => s.
 
 const OWN: AreaId[] = ['home', 'body', 'family'];
 /** The person's own life, as opposed to work and money. */
-export const isPersonal = (t: GardenTask) => OWN.includes(mainArea(t));
+export const isPersonal = (t: GardenTask) => !t.who && OWN.includes(mainArea(t));
 
 /** The list, in the order someone goes down it. Nothing is called Today: this week is enough. */
-export const SECTIONS = ['Pinned', 'This week', 'Working on now', 'Later', 'No date'] as const;
+export const SECTIONS = ['Pinned', 'This week', 'Working on now', 'Later', 'No date', 'Waiting on others'] as const;
 export function inOrder(tasks: readonly GardenTask[]): { name: (typeof SECTIONS)[number]; tasks: GardenTask[] }[] {
-  const of = (t: GardenTask) => (t.pinned ? 0 : isStarted(t) ? 2 : t.level < 2 ? 1 : t.level + 1);
+  const of = (t: GardenTask) => (t.who ? 5 : t.pinned ? 0 : isStarted(t) ? 2 : t.level < 2 ? 1 : t.level + 1);
   return SECTIONS.map((name, i) => ({ name, tasks: tasks.filter((t) => of(t) === i) })).filter((s) => s.tasks.length);
 }
 
@@ -223,6 +226,7 @@ export function sayWhen(t: Pick<GardenTask, 'day' | 'time' | 'level'>, now: Date
 export function whyHere(t: GardenTask, now: Date): string {
   const day = t.day == null ? '' : `${sayDay(t.day, now)}${t.time && t.day >= 0 ? ` at ${sayTime(t.time)}` : ''}`.replace(/^(T|L|Y)(?=oday|omorrow|ast|esterday)/, (c) => c.toLowerCase());
   const and = isStarted(t) ? ' and you’ve started it' : '', red = t.matters ? ' It needs more attention.' : '';
+  if (t.who) return `${t.who} has this one.${day ? ` It’s for ${day}.` : ''}${red}`;
   if (t.pinned) return `You pinned it to the top${day ? `. It’s for ${day}` : ''}.${red}`;
   if (t.level === 3) return `No date, so it rests at the bottom until you want it.${red}`;
   if (t.day == null) return t.level ? `You put it in ${LEVELS[t.level]}${and}.${red}` : `You put it near the top${and}.${red}`;
@@ -253,6 +257,8 @@ export interface Change {
   pin?: boolean;
   working?: boolean;
   notes?: string;
+  /** Who has it. Null makes it the person's own again. */
+  who?: string | null;
 }
 export const newStep = (title: string): Step => ({ id: crypto.randomUUID(), title, done: false });
 
@@ -289,6 +295,7 @@ export function changeBubble(bubble: Bubble, change: Change, now: Date): Bubble 
     if (change.title?.trim()) task.title = [change.title.trim(), ...rest].join('\n');
     if (change.notes !== undefined) { task.title = change.title?.trim() || name; task.description = change.notes.trim() || undefined; }
     if (change.working !== undefined) jot(task, { working: change.working });
+    if (change.who !== undefined) jot(task, { who: change.who?.trim() || undefined });
     if (change.day !== undefined && !finite(task.start)) setDay(task, change.day, change.time ?? null, now);
     if (change.minutes) {
       task.estimatedMinutes = change.minutes;
@@ -341,6 +348,7 @@ export interface NewTask {
   /** Parts of life suggested for them, still to confirm. */
   maybe?: Partial<Record<AreaId, string>>;
   steps?: string[]; x?: number;
+  who?: string | null; notes?: string;
 }
 export function newBubble(from: NewTask, now: Date): Bubble {
   const stamp = now.getTime();
@@ -356,6 +364,8 @@ export function newBubble(from: NewTask, now: Date): Bubble {
   };
   setDay(task, from.day, from.time ?? null, now);
   if (from.x !== undefined) jot(task, { x: from.x });
+  if (from.who) jot(task, { who: from.who });
+  if (from.notes) task.description = from.notes;
   return taskToBubble(task);
 }
 

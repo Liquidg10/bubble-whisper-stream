@@ -242,6 +242,35 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect.poll(async () => (await saved(page, 'form'))!.completed).toBe(false);
     });
 
+    test('a meeting waits for a yes on each thing, and nothing is sent', async ({ page }) => {
+      await openGarden(page);
+      await page.getByRole('button', { name: /^Meeting/ }).click();
+      await page.getByLabel('The meeting’s notes or transcript').fill('Launch check-in\n\nDana: I\'ll send the contract by Friday.\nSam: Great. I\'ll write the headline tomorrow.\nDana: And Lee will fix the contact form.');
+      await page.getByRole('button', { name: 'Sam', exact: true }).click();
+      await expect(page.getByText('3 things to go through')).toBeVisible();
+      const sent: string[] = [];
+      // The app makes calls of its own, and none of them may carry a word of the meeting.
+      page.on('request', (r) => { const all = decodeURIComponent(r.url()) + (r.postData() ?? ''); if (/contract|headline|contact form|Dana|check-in/i.test(all)) sent.push(r.url()); });
+      await page.getByRole('button', { name: 'Go through them' }).click();
+      const everything = () => page.evaluate(() => new Promise<ReturnType<typeof task>[]>((done) => { const open = indexedDB.open('BubbleUniverse'); open.onsuccess = () => { const all = open.result.transaction(['bubbles']).objectStore('bubbles').getAll(); all.onsuccess = () => { open.result.close(); done(all.result); }; }; }));
+      await expect(page.getByRole('heading', { name: 'Send the contract' })).toBeVisible();
+      expect(await everything()).toHaveLength(TASKS.length);
+      await page.getByRole('button', { name: 'Yes, that’s Dana’s' }).click();
+      await expect.poll(async () => (await everything()).length).toBe(TASKS.length + 1);
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(async () => (await everything()).length).toBe(TASKS.length);
+      await expect(page.getByRole('heading', { name: 'Send the contract' })).toBeVisible();
+      await page.getByRole('button', { name: 'Leave it out' }).click();
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Write the headline' })).toBeVisible();
+      await page.getByRole('button', { name: 'Yes, that’s mine' }).click();
+      await page.getByRole('button', { name: /^You(,|$)/ }).click();
+      await page.getByRole('button', { name: 'Yes, that’s mine' }).click();
+      await expect(page.getByText('2 are yours.')).toBeVisible();
+      expect(await everything()).toHaveLength(TASKS.length + 2);
+      expect(sent).toEqual([]);
+    });
+
     for (const look of ['garden', 'tide', 'paper', 'plain']) for (const light of ['day', 'evening']) {
       test(`meets WCAG AA in ${look}, ${light}`, async ({ page }) => {
         await openGarden(page, TASKS, { move: 0, look, light });
@@ -258,6 +287,11 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
         await page.locator('.line', { hasText: 'Get the brakes fixed' }).click(); await scan('task');
         await page.keyboard.press('Escape');
         await page.locator('.yours').click(); await scan('settings');
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: /^Meeting/ }).click();
+        await page.getByRole('button', { name: 'Sample: a work check-in' }).click(); await scan('bring in a meeting');
+        await page.getByRole('button', { name: 'Go through them' }).click(); await scan('meeting');
+        await page.locator('.meet .row .go').click(); await page.locator('.meet').getByText('Leave it out').click(); await scan('meeting, part way');
       });
     }
   });

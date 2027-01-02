@@ -86,3 +86,10 @@ it('ties can be made once and undone', () => {
   const [{ ties: [tie] }] = readGarden([tied, b], now);
   expect(readGarden([untieBubble(tied, tie.linkId), b], now)[0].ties).toEqual([]);
 });
+
+describe('a task somebody else has', () => {
+  const theirs = newBubble({ title: 'Send the contract', day: 0, who: 'Dana', notes: 'From the launch check-in' }, now), mine = newBubble({ title: 'Water the plants', day: 5 }, now);
+  it('keeps the name and where it came from', () => { expect(read(theirs)).toMatchObject({ who: 'Dana', unsorted: false }); expect(JSON.stringify(theirs)).toContain('From the launch check-in'); expect(whyHere(read(theirs), now)).toContain('Dana has this one'); });
+  it('waits after everything of yours, in its own part of the list', () => { const all = readGarden([theirs, mine], now); expect(all.map((t) => t.title)).toEqual(['Water the plants', 'Send the contract']); expect(inOrder(all).at(-1).tasks.map((t) => t.who)).toEqual(['Dana']); });
+  it('comes back to you when you take it', () => { expect(read(changeBubble(theirs, { who: null }, now)).who).toBeNull(); expect(read(mine).who).toBeNull(); });
+});

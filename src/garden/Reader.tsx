@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { AREAS } from './areas';
 import { isStarted, listOf, stepsDone, whyHere, type GardenTask } from './model';
+import { NAME } from './name';
 import { Face } from './pieces';
 
 /** Something held up to read, over the garden. The talking goes on underneath, and it leaves when asked. */
@@ -23,7 +24,7 @@ export function Reader({ task: t, now, friends, talking, onOpen, onClose }: Prop
       </> : <>
         <p className="lead">There’s nothing real to show, so I won’t make one up.</p>
         <div className="notes">
-          <p>A real email opens here once you’ve connected your mail and said yes to Mind Manual reading it.</p>
+          <p>A real email opens here once you’ve connected your mail and said yes to {NAME} reading it.</p>
           <p>For now, paste the words into a task’s notes and I’ll hold those up.</p>
         </div>
       </>}
