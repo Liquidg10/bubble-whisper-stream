@@ -24,7 +24,7 @@ export type Op =
   | { op: 'set'; key: 'look'; value: LookId }
   | { op: 'set'; key: 'friends'; value: boolean }
   | { op: 'set'; key: 'move'; value: 0 | 1 | 2 }
-  | { op: 'parts' } | { op: 'part'; how: 'add'; name: string } | { op: 'part'; how: 'name'; area: AreaId; name: string } | { op: 'part'; how: 'off'; area: AreaId }
+  | { op: 'parts' } | { op: 'part'; how: 'add'; name: string; into: AreaId | null } | { op: 'part'; how: 'in'; area: AreaId; into: AreaId | null } | { op: 'part'; how: 'name'; area: AreaId; name: string } | { op: 'part'; how: 'off'; area: AreaId }
   | { op: 'meeting' } | { op: 'meet'; answer: 'yes' | 'no' | 'all'; who?: string }
   | { op: 'undo' } | { op: 'sort' } | { op: 'mail' } | { op: 'put-away' };
 export interface Plan {
@@ -145,7 +145,16 @@ function oneHere(raw: string, c: Scene): Plan | null {
   }
   if (/^(?:bring in|add|start|open|show|show me|go through|go over|read|do|pull up|let's do|let's go through|what came out of|what's left from)(?: (?:a|the|my|that|this|some|another|last))* meetings?(?:'s)?(?: (?:notes?|assignments?|transcript|stuff|items))?$|^(?:the )?meeting (?:assignments|notes)$/.test(s)) return act('', { op: 'meeting' });
   if (/^(?:(?:show|open|change|edit|name|rename|what are|let me (?:name|change))(?: me)? (?:my|the)(?: own)? (?:parts|areas)(?: of (?:my )?life)?|name my own)$/.test(s)) return act('', { op: 'parts' });
-  if ((m = s.match(/^(?:add|make|create|start)(?: me)?(?: a| another| one more)?(?: new)? (?:part|area) (?:of (?:my )?life )?(?:called |named )(.+)$/) ?? s.match(/^(?:add|make|create)(?: a| another)?(?: new)? (?:part|area) of (?:my )?life[,:]? (.+)$/) ?? s.match(/^(?:add|make) (.+?) (?:as )?(?:a|another|its own)(?: new)? (?:part|area) of (?:my )?life$/))) return act('', { op: 'part', how: 'add', name: m[1] });
+  if ((m = s.match(/^(?:add|make|create|start)(?: me)?(?: a| another| one more)?(?: new)? (?:part|area) (?:of (?:my )?life )?(?:called |named )(.+)$/) ?? s.match(/^(?:add|make|create)(?: a| another)?(?: new)? (?:part|area) of (?:my )?life[,:]? (.+)$/) ?? s.match(/^(?:add|make) (.+?) (?:as )?(?:a|another|its own)(?: new)? (?:part|area) of (?:my )?life$/))) {
+    const [, name, big] = m[1].match(/^(.+?) (?:inside|in|under)(?: of)? (.+)$/) ?? [], into = big ? areaCalled(big) : null;
+    return act('', { op: 'part', how: 'add', name: into ? name : m[1], into });
+  }
+  if ((m = s.match(/^(?:add|make|name|put)(?: a (?:smaller )?(?:part|area)(?: called| named)?)? (.+?) inside(?: of)? (.+)$/) ?? s.match(/^(?:put|move) (.+?) (?:in|into) (.+)$/))) {
+    const area = areaCalled(m[1]), into = areaCalled(m[2]);
+    if (into && area) return act('', { op: 'part', how: 'in', area, into });
+    if (into && /^(?:add|make|name)/.test(s)) return act('', { op: 'part', how: 'add', name: m[1], into });
+  }
+  if ((m = s.match(/^(?:take|move|bring) (.+?) out of (.+)$/))) { const area = areaCalled(m[1]), from = areaCalled(m[2]); if (area && from && AREAS[area].in === from) return act('', { op: 'part', how: 'in', area, into: null }); }
   if ((m = s.match(/^(?:rename|change the name of) (?:the |my )?(.+?)(?: (?:part|area))? (?:to|as) (.+)$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'name', area, name: m[2] }); }
   if ((m = s.match(/^(?:take|put|leave) (?:the )?(.+?) (?:out of|off|away from) (?:my|the) (?:life|parts(?: of (?:my )?life)?)$/) ?? s.match(/^(?:remove|delete|take out|put away|get rid of) (?:the |my )?(.+?) (?:part|area)(?: of (?:my )?life)?$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'off', area }); }
   if (/^(what'?s next|what next|what now|what (should|do) i do( now| next| first)?|where (do|should) i start|give me (one|a) (thing|task)|what matters( most)?( now)?|just one thing|i'm (stuck|overwhelmed))$/.test(s)) {

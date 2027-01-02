@@ -21,7 +21,7 @@ import { NAME } from './name';
 import { fromKey, lifeDay } from './thinking';
 import { readyIn } from './table';
 import { useMeetings, waitingIn, type Item } from './useMeetings';
-import { addPart, changeParts, lastPartsChange, namePart, takeOut, undoParts, useParts } from './parts';
+import { addPart, changeParts, lastPartsChange, movePart, namePart, takeOut, undoParts, useParts } from './parts';
 import { PartsSheet } from './PartsSheet';
 import { useReturn } from './useReturn';
 import { useTalk } from './useTalk';
@@ -229,10 +229,10 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
     if (plan.ops.some((o) => o.op === 'parts')) { closeTalk(); setOpen({ kind: 'parts', at: null }); return null; }
     const part = plan.ops.find((o): o is Extract<Op, { op: 'part' }> => o.op === 'part');
     if (part) {
-      const how = part.how === 'add' ? addPart(parts, part.name) : part.how === 'name' ? namePart(parts, part.area, part.name) : takeOut(parts, part.area);
+      const how = part.how === 'add' ? addPart(parts, part.name, part.into) : part.how === 'in' ? movePart(parts, part.area, part.into) : part.how === 'name' ? namePart(parts, part.area, part.name) : takeOut(parts, part.area);
       if (!('next' in how)) return { say: how.say, undo: false };
       changeParts(how.next, how.say); setCenter(null); setFocus(part.how === 'off' ? null : how.id); go('atoms');
-      const n = part.how === 'off' ? 0 : lookLike(own, how.id).length;
+      const n = part.how === 'off' || part.how === 'in' ? 0 : lookLike(own, how.id).length;
       return { say: `${how.say}${n ? ` ${n === 1 ? 'One thing looks' : `${n} things look`} like it.` : ''}`, undo: true };
     }
     const heard = plan.ops.find((o): o is Extract<Op, { op: 'meet' }> => o.op === 'meet');
@@ -410,7 +410,7 @@ export function Garden({ makeEar = browserEar, helper = null, still = false, onO
       {sorting && open?.kind === 'sort' && <SortSheet key={sorting.id} task={sorting} at={open.at + 1} of={open.ids.length} look={settings.look} inside={root} onAnswer={(m, s) => void sortOne(sorting.id, m, s)} onClose={() => setOpen(null)} />}
       {open?.kind === 'yours' && <YoursSheet onParts={() => setOpen({ kind: 'parts', at: null })} lastChange={((lastPartsChange()?.at ?? 0) > (lastChange?.at ?? 0) ? lastPartsChange() : lastChange)?.words ?? null} onUndo={() => void putBack().then((t) => { setOpen(null); say(t); })} settings={settings} onChange={setSettings} canListen={talk.state.canListen} helperNote={helper?.notice ?? null} inside={root} onFolds={() => setOpen({ kind: 'folds' })} onOldHome={onOldHome} onClose={() => setOpen(null)} />}
       {open?.kind === 'middle' && <MiddleSheet onParts={() => setOpen({ kind: 'parts', at: null })} value={settings.middle} inside={root} onSave={(middle) => { setSettings({ middle }); setOpen(null); }} onClose={() => setOpen(null)} />}
-      {open?.kind === 'parts' && <PartsSheet onUndo={putBack} tasks={own} inside={root} at={open.at} onClose={() => setOpen(null)} onTie={(ids, a) => save((d) => { for (const id of ids) { const b = d.get(id); if (b) d.put(touchBubble(b, a, { on: true })); } }, `${ids.length === 1 ? 'One thing feeds' : `${ids.length} things feed`} ${AREAS[a].name} now.`)} />}
+      {open?.kind === 'parts' && <PartsSheet onUndo={putBack} tasks={own} over={root} at={open.at} onClose={() => setOpen(null)} onTie={(ids, a) => save((d) => { for (const id of ids) { const b = d.get(id); if (b) d.put(touchBubble(b, a, { on: true })); } }, `${ids.length === 1 ? 'One thing feeds' : `${ids.length} things feed`} ${AREAS[a].name} now.`)} />}
       {open?.kind === 'folds' && <FoldsSheet inside={root} onClose={() => setOpen(null)} />}
     </div>
     </LookContext.Provider>

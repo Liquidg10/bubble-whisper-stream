@@ -304,6 +304,32 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
+    test('a bigger part of life holds smaller ones, and pressing it opens them', async ({ page }) => {
+      await openGarden(page, [...TASKS, task('plan', 'Read about the pension', 2)]);
+      await page.getByRole('button', { name: 'Atoms' }).click();
+      const parts = page.getByRole('group', { name: 'Parts of your life' }), sheet = page.getByRole('dialog');
+      await page.getByRole('button', { name: 'Name your parts of life' }).click();
+      await sheet.getByRole('button', { name: 'More about Money' }).click();
+      await sheet.getByLabel('Name of a smaller part inside Money').fill('retirement'); await page.keyboard.press('Enter');
+      await sheet.getByRole('button', { name: 'Put it there' }).click();
+      await sheet.getByRole('button', { name: 'More about Home' }).click();
+      await sheet.getByLabel('Where Home goes').selectOption('family');
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.reload();
+      await expect(parts.locator('.atom')).toHaveCount(5);
+      await parts.getByRole('button', { name: /^Money/ }).click();
+      await parts.getByRole('button', { name: 'Retirement', exact: true }).click();
+      await expect(page.locator('.job')).toHaveCount(1);
+      await expect(page.getByRole('button', { name: /^Read about the pension\. Feeds Retirement/ })).toBeVisible();
+      await page.getByRole('button', { name: 'Show everything' }).click();
+
+      await page.getByRole('button', { name: 'Talk' }).click();
+      await say(page, 'Take home out of family');
+      await expect(page.getByText('Home is on its own now.')).toBeVisible();
+      await expect(parts.getByRole('button', { name: 'Home', exact: true })).toHaveCount(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
     test('a meeting waits for a yes on each thing, and nothing is sent', async ({ page }) => {
       await openGarden(page);
       await page.getByRole('button', { name: /^Meeting/ }).click();
@@ -343,7 +369,7 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
         };
         await scan('home');
         await page.getByRole('button', { name: 'Atoms' }).click(); await page.locator('.strike').nth(1).click(); await scan('atoms');
-        await page.getByRole('button', { name: 'Name your parts of life' }).click(); await page.getByRole('button', { name: 'Travel' }).click(); await page.getByRole('button', { name: 'Color and words for Travel' }).click(); await scan('parts of life'); await page.keyboard.press('Escape'); await scan('six atoms');
+        await page.getByRole('button', { name: 'Name your parts of life' }).click(); await page.getByRole('button', { name: 'Travel' }).click(); await page.getByRole('button', { name: 'More about Travel' }).click(); await scan('parts of life'); await page.keyboard.press('Escape'); await scan('six atoms');
         await page.getByRole('button', { name: 'Undo' }).click();
         await page.getByRole('button', { name: 'Bubbles' }).click(); await scan('bubbles');
         await page.getByRole('button', { name: 'Day by day' }).click(); await scan('days');

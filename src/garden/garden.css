@@ -464,9 +464,13 @@
 .mm-garden .cap button { min-height: 40px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .mm-garden[data-move="0"] :is(.because, .seat .round) { animation: none; }
 .mm-garden[data-move="0"] .job :is(.strike, .cols i, path) { transition: none; }
-.mm-garden .down .todo { grid-template-columns: 1fr 1fr; gap: 8px; }
+.mm-garden .down .todo { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .mm-garden .down .cap { grid-column: 1/-1; margin: 0; padding: 7px 12px; font-size: calc(14px*var(--fs)); display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 52px; }
 .mm-garden .down .cap div { flex: none; }
+/* On a phone the atom in the middle already says which part this is. */
+.mm-garden .down .cap.only { justify-content: center; }
+.mm-garden .down .cap.only p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.mm-garden .down .cap.only div { flex: 0 1 auto; justify-content: center; }
 .mm-garden .down .job .nm { padding: 0 10px; }
 .mm-garden .down .job.on { translate: 0; }
 .mm-garden .down .job.on .nm { padding-right: 44px; }
@@ -490,8 +494,16 @@
 .mm-garden .parts .row { display: flex; align-items: center; gap: 12px; min-height: 52px; }
 .mm-garden .parts .row > :is(img, u) { width: 38px; height: 38px; flex: none; object-fit: contain; border-radius: 50%; box-sizing: border-box; }
 .mm-garden .parts .row .words { flex: 1; min-width: 0; font-weight: 700; font-size: calc(18px*var(--fs)); min-height: 44px; }
+.mm-garden .parts li.small { margin-left: 30px; }
+.mm-garden .parts li.small.on { margin-left: 18px; }
+.mm-garden .parts li.small .row > :is(img, u) { width: 26px; height: 26px; }
+.mm-garden .parts li.small .row .words { font-size: calc(16px*var(--fs)); }
+.mm-garden .parts .addpart button:not(.go) { min-height: 44px; padding: 0 14px; border-radius: var(--round); background: var(--plate); font-weight: 700; }
+.mm-garden .parts .more select { background: var(--plate); color: var(--ink); font: inherit; font-weight: 700; }
+.mm-garden .moon { position: absolute; left: 0; top: 0; border-radius: 50%; display: grid; justify-items: center; align-content: end; }
+.mm-garden .moon b { background: var(--plate); color: var(--ink); font-size: calc(clamp(12px, 17px*var(--z), 20px)*var(--fs)); line-height: 1; font-weight: 700; padding: .22em .5em .26em; border-radius: 6px; white-space: nowrap; margin-bottom: -.7em; box-shadow: 1px 2px 0 #02141a38; }
 .mm-garden .parts .more p { margin: 0 0 4px; }
-.mm-garden .swatches { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); margin: 0 -6px; justify-items: center; }
+.mm-garden .swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0 -6px; max-width: 330px; justify-items: center; }
 .mm-garden .swatches button { width: min(44px,100%); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; }
 .mm-garden .swatches :is(img, u) { width: 30px; height: 30px; object-fit: contain; border-radius: 50%; box-sizing: border-box; }
 .mm-garden .swatches button[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--act); }

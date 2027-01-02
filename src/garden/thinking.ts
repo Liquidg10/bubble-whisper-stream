@@ -44,7 +44,9 @@ const ASK = ['home', 'work', 'family', 'body', 'money'];
 /** Guesses from ordinary words. A guess is only ever shown as a guess. */
 export function guessAreas(text: string): AreaId[] {
   const t = readWords(text);
-  return [...AREA_IDS].sort((a, b) => ASK.indexOf(a) - ASK.indexOf(b)).filter((a) => AREAS[a].says.test(t)).slice(0, 2);
+  const all = [...AREA_IDS].sort((a, b) => ASK.indexOf(a) - ASK.indexOf(b)).filter((a) => AREAS[a].says.test(t));
+  // A smaller part says more than the bigger one it's in.
+  return all.filter((a) => !all.some((b) => AREAS[b].in === a)).slice(0, 2);
 }
 
 // Reads one plain sentence. Everything it takes out of the words comes back as something

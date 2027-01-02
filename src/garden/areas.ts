@@ -22,12 +22,15 @@ export const COLORS = {
   rose: { name: 'Rose', tint: ['#f6c3d6', '#b0446f'], bright: '#ee86ae' },
   clay: { name: 'Clay', tint: ['#dcbba6', '#86523a'], bright: '#c58d6c' },
   stone: { name: 'Stone', tint: ['#d5dade', '#5b6873'], bright: '#b3bec9' },
+  lemon: { name: 'Lemon', tint: ['#f2e6a0', '#857214'], bright: '#ecd75a' },
+  indigo: { name: 'Indigo', tint: ['#bcc0ee', '#454aa0'], bright: '#8086dc' },
+  wine: { name: 'Wine', tint: ['#e3b4b8', '#8b2f40'], bright: '#c9646f' },
 } as const;
 export type ColorId = keyof typeof COLORS;
 export const COLOR_IDS = Object.keys(COLORS) as ColorId[];
 
 /** One part of life as the person keeps it. */
-export interface Part { id: AreaId; name: string; color: ColorId; /** Words that point a task here, with commas between. */ words: string }
+export interface Part { id: AreaId; name: string; color: ColorId; /** Words that point a task here, with commas between. */ words: string; /** The bigger part it sits inside, whose color it wears. Left out when it stands on its own. */ in?: AreaId }
 
 interface Area {
   name: string;
@@ -45,6 +48,8 @@ interface Area {
   says: RegExp;
   /** Their own life, as opposed to work and money. */
   own: boolean;
+  /** The bigger part it sits inside. */
+  in: AreaId | null;
   /** Still means what the app's own guesses take it to mean. */
   known: boolean;
 }
@@ -63,21 +68,32 @@ export const START_PARTS: readonly Part[] = Object.keys(STARTS).map((id) => ({ i
 
 /** Every part there is or has been, so something tied to one that was taken out can still say its name. */
 export const AREAS: Record<AreaId, Area> = Object.create(null);
-/** The ones in use, in the order they sit: from the top, and clockwise. */
+/** The ones in use. Each bigger part is followed by the smaller ones inside it. */
 export const AREA_IDS: AreaId[] = [];
+/** The ones that stand on their own, in the order they sit round the middle: from the top, and clockwise. */
+export const TOP_IDS: AreaId[] = [];
+export const insideOf = (id: AreaId): AreaId[] => AREA_IDS.filter((a) => AREAS[a].in === id);
+/** The bigger part this one is in, or itself. */
+export const topOf = (id: AreaId): AreaId => AREAS[id]?.in ?? id;
+/** A part and everything inside it. */
+export const within = (id: AreaId) => (a: AreaId) => a === id || AREAS[a]?.in === id;
 
-const areaFrom = ({ id, name, color, words }: Part): Area => {
+const areaFrom = (part: Part): Area => {
+  const { id, name, color, words } = part;
   const start = isStart(id) ? STARTS[id] : null, pack = packFor(name), { tint, bright } = COLORS[color];
   return {
-    name, color, tint, bright, creature: start?.creature ?? 'moss', also: start?.also ?? [], domainId: start?.domainId ?? id, domainLabel: start && name === start.name ? start.domainLabel : name,
+    name, color, tint, bright, in: part.in ?? null, creature: start?.creature ?? 'moss', also: start?.also ?? [], domainId: start?.domainId ?? id, domainLabel: start && name === start.name ? start.domainLabel : name,
     says: matcher(name, words), own: pack?.key !== 'work' && pack?.key !== 'money', known: !start || pack?.key === id,
   };
 };
 /** Puts these parts in use. Everything that draws or sorts by part of life reads the two lists above. */
 export function putInUse(parts: readonly Part[], gone: readonly Part[] = []) {
   for (const id of Object.keys(AREAS)) delete AREAS[id];
-  for (const p of [...START_PARTS, ...gone, ...parts]) AREAS[p.id] = areaFrom(p);
-  AREA_IDS.splice(0, AREA_IDS.length, ...parts.map((p) => p.id));
+  const wears = (p: Part): Part => ({ ...p, color: [...parts, ...gone].find((q) => q.id === p.in)?.color ?? p.color });
+  for (const p of [...START_PARTS, ...gone, ...parts]) AREAS[p.id] = areaFrom(wears(p));
+  const tops = parts.filter((p) => !p.in).map((p) => p.id);
+  TOP_IDS.splice(0, TOP_IDS.length, ...tops);
+  AREA_IDS.splice(0, AREA_IDS.length, ...tops.flatMap((id) => [id, ...parts.filter((p) => p.in === id).map((p) => p.id)]));
 }
 putInUse(START_PARTS);
 

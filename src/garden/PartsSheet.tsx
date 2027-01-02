@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AREAS, COLOR_IDS, COLORS, type AreaId, type Part } from './areas';
 import { lookLike, type GardenTask } from './model';
-import { addPart, changeParts, colorPart, FEWEST, ideasFor, isStarting, LONGEST, MOST, namePart, startOver, takeOut, undoParts, useParts, wordPart, type Change } from './parts';
+import { addPart, changeParts, colorPart, FEWEST, ideasFor, inside, isStarting, LONGEST, MOST, movePart, namePart, startOver, takeOut, tops, undoParts, useParts, wordPart, type Change } from './parts';
 import { Ball } from './pieces';
 import { Notes, Sheet } from './sheets';
 
@@ -15,7 +15,7 @@ function NameField({ part, onName }: { part: Part; /** False when the name can't
 }
 
 interface PartsSheetProps {
-  tasks: GardenTask[]; inside: HTMLElement | null;
+  tasks: GardenTask[]; over: HTMLElement | null;
   /** The part to open first. */
   at: AreaId | null;
   onTie: (ids: string[], area: AreaId) => Promise<unknown> | void;
@@ -23,10 +23,10 @@ interface PartsSheetProps {
   onUndo: () => unknown; onClose: () => void;
 }
 /** Where the person names what their life is made of. */
-export function PartsSheet({ tasks, inside, at, onTie, onUndo, onClose }: PartsSheetProps) {
+export function PartsSheet({ tasks, over, at, onTie, onUndo, onClose }: PartsSheetProps) {
   const now = useParts(), { parts } = now, [openId, setOpenId] = useState<AreaId | null>(at), [text, setText] = useState('');
   const [told, setTold] = useState<{ text: string; undo: (() => unknown) | null } | null>(null), [look, setLook] = useState<{ id: AreaId; off: string[] } | null>(null);
-  const used = [...new Set(tasks.flatMap((t) => t.others))], full = parts.length >= MOST;
+  const used = [...new Set(tasks.flatMap((t) => t.others))], big = tops(parts), full = big.length >= MOST, [small, setSmall] = useState('');
   const tied = (id: AreaId) => tasks.filter((t) => t.touches.some((x) => x.area === id && x.sure)).length;
   const found = look && parts.some((p) => p.id === look.id) ? lookLike(tasks, look.id).slice(0, 8) : [], picked = found.filter((t) => !look.off.includes(t.id));
 
@@ -35,7 +35,7 @@ export function PartsSheet({ tasks, inside, at, onTie, onUndo, onClose }: PartsS
     setTold({ text: change.say, undo: null });
     return false;
   };
-  const add = (name: string) => settle(addPart(now, name), (id) => { setText(''); setOpenId(null); setLook({ id, off: [] }); });
+  const add = (name: string, into: AreaId | null = null) => settle(addPart(now, name, into), (id) => { if (into) setSmall(''); else { setText(''); setOpenId(null); } setLook({ id, off: [] }); });
   const rename = (p: Part, name: string) => {
     const n = tied(p.id), change = namePart(now, p.id, name);
     return settle('next' in change && n ? { ...change, say: `${change.say} ${n === 1 ? 'The one thing' : `The ${n} things`} tied to it came along.` } : change, (id) => setLook({ id, off: [] }));
@@ -43,8 +43,8 @@ export function PartsSheet({ tasks, inside, at, onTie, onUndo, onClose }: PartsS
   const quietly = (next: typeof now, words: string) => { changeParts(next, words); setTold(null); };
 
   return (
-    <Sheet title="Your parts of life" inside={inside} onClose={onClose}>
-      <p>Call them what you call them. What you finish goes round each part it feeds.</p>
+    <Sheet title="Your parts of life" inside={over} onClose={onClose}>
+      <p>Call them what you call them. Bigger ones can hold smaller ones inside.</p>
       <div role="status" className="told">{told && <div className="idea"><span>{told.text}</span>{told.undo && <button type="button" onClick={async () => { await told.undo(); setTold({ text: 'Put back.', undo: null }); setLook(null); }}>Undo</button>}</div>}</div>
       {found.length > 0 && (
         <div className="finds" role="group" aria-label={`These look like ${AREAS[look.id].name}`}>
@@ -54,28 +54,37 @@ export function PartsSheet({ tasks, inside, at, onTie, onUndo, onClose }: PartsS
         </div>
       )}
       <ul className="parts">
-        {parts.map((p) => {
-          const open = openId === p.id;
+        {big.flatMap((b) => [b, ...inside(parts, b.id)]).map((p) => {
+          const open = openId === p.id, home = big.find((b) => b.id === p.in), held = inside(parts, p.id).length;
           return (
-            <li key={p.id} className={open ? 'on' : ''}>
+            <li key={p.id} className={`${open ? 'on' : ''} ${home ? 'small' : ''}`}>
               <div className="row">
-                <Ball color={p.color} />
+                <Ball color={(home ?? p).color} />
                 <NameField part={p} onName={(name) => rename(p, name)} />
-                <button type="button" className="less" aria-expanded={open} aria-label={open ? `Less about ${p.name}` : `Color and words for ${p.name}`} onClick={() => setOpenId(open ? null : p.id)}>{open ? 'Less' : 'More'}</button>
+                <button type="button" className="less" aria-expanded={open} aria-label={open ? `Less about ${p.name}` : `More about ${p.name}`} onClick={() => { setSmall(''); setOpenId(open ? null : p.id); }}>{open ? 'Less' : 'More'}</button>
               </div>
               {open && <div className="more">
-                <h3>Color</h3>
+                {home ? <p className="small">It wears {home.name}’s color, because it’s inside {home.name}.</p> : <><h3>Color</h3>
                 <div className="swatches" role="group" aria-label={`Color of ${p.name}`}>{COLOR_IDS.map((c) => <button key={c} type="button" aria-pressed={p.color === c} aria-label={COLORS[c].name} title={COLORS[c].name} onClick={() => quietly(colorPart(now, p.id, c), `${p.name} changed color.`)}><Ball color={c} /></button>)}</div>
+                <h3>Inside {p.name}</h3>
+                <form className="addpart" onSubmit={(e) => { e.preventDefault(); add(small, p.id); }}>
+                  <input type="text" className="words" aria-label={`Name of a smaller part inside ${p.name}`} placeholder="Name a smaller one" value={small} maxLength={LONGEST} autoComplete="off" onChange={(e) => setSmall(e.target.value)} />
+                  <button type="submit" disabled={!small.trim()}>Add it</button>
+                </form></>}
+                <h3>Where it goes</h3>
+                <select aria-label={`Where ${p.name} goes`} value={p.in ?? ''} onChange={(e) => settle(movePart(now, p.id, e.target.value || null))}>
+                  <option value="">On its own</option>{big.filter((b) => b.id !== p.id).map((b) => <option key={b.id} value={b.id}>Inside {b.name}</option>)}
+                </select>
                 <h3>Words that point here</h3>
                 <p className="small">A task that says one of these is marked as a maybe until you say yes. It also learns from the ones you put here.</p>
                 <Notes value={p.words} label={`Words that point to ${p.name}`} placeholder="Words, with commas between" most={600} onSave={(words) => { quietly(wordPart(now, p.id, words), `The words for ${p.name} changed.`); setLook({ id: p.id, off: [] }); }} />
-                {parts.length > FEWEST && <div className="ends"><button type="button" onClick={() => settle(takeOut(now, p.id), () => { setOpenId(null); setLook(null); })}>Take {p.name} out</button></div>}
+                {(home || big.length > FEWEST) && <div className="ends"><button type="button" onClick={() => settle(takeOut(now, p.id), () => { setOpenId(null); setLook(null); })}>{held ? `Take ${p.name} and what’s inside out` : `Take ${p.name} out`}</button></div>}
               </div>}
             </li>
           );
         })}
       </ul>
-      {full ? <p>That’s {MOST}, which is as many as fit around the middle.</p> : <>
+      {full ? <p>That’s {MOST} round the middle, which is as many as fit. There’s still room inside each one.</p> : <>
         <h2>Add your own</h2>
         <form className="addpart" onSubmit={(e) => { e.preventDefault(); add(text); }}>
           <input type="text" className="words" aria-label="Name of a new part of life" placeholder="Name it" value={text} maxLength={LONGEST} autoComplete="off" onChange={(e) => setText(e.target.value)} />
