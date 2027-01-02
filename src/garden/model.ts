@@ -171,13 +171,13 @@ export function readGarden(bubbles: readonly Bubble[], now: Date): GardenTask[] 
   return tasks.map((t, i) => [t, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([t]) => t);
 }
 
-export interface Finished { id: string; title: string; at: number }
+export interface Finished { id: string; title: string; at: number; /** The parts of life it fed. */ areas: AreaId[]; who: string | null }
 const LATELY = 7 * 864e5;
 /** What got done this week, newest first, so it can be brought back or simply seen. */
 export function readFinished(bubbles: readonly Bubble[], now: Date): Finished[] {
   return bubbles.filter((b) => (b.completed || b.metadata?.canonicalTask?.completed) && b.type !== 'Mood' && b.type !== 'Memory')
-    .map((b) => ({ id: b.id, title: (b.content ?? '').split('\n')[0].trim() || 'Untitled', at: noteOf({ metadata: b.metadata as Task['metadata'] }).doneAt ?? b.updatedAt ?? 0 }))
-    .filter((d) => now.getTime() - d.at < LATELY).sort((a, b) => b.at - a.at).slice(0, 30);
+    .map((b) => ({ id: b.id, title: (b.content ?? '').split('\n')[0].trim() || 'Untitled', at: noteOf({ metadata: b.metadata as Task['metadata'] }).doneAt ?? b.updatedAt ?? 0, areas: [] as AreaId[], who: noteOf({ metadata: b.metadata as Task['metadata'] }).who ?? null, bubble: b }))
+    .filter((d) => now.getTime() - d.at < LATELY).sort((a, b) => b.at - a.at).slice(0, 30).map(({ bubble, ...d }) => ({ ...d, areas: readTouches(bubbleToTask(bubble)).touches.map((t) => t.area) }));
 }
 
 /** One small way in, from the person's own notes or a pattern on this device. Nothing is sent anywhere. */

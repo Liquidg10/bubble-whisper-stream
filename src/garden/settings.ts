@@ -17,9 +17,11 @@ export interface GardenSettings {
   helper: boolean | null;
   /** What they're called in a meeting's notes, so their own part is theirs. */
   me: string;
+  /** What sits in the middle of the atoms, in their own words. Empty means them. */
+  middle: string;
 }
-const DEFAULTS: GardenSettings = { look: 'paper', light: 'day', friends: true, move: 1, crowd: 'all', contrast: 'normal', text: 'normal', letters: 'look', loud: false, helper: null, me: '' };
-const ALLOWED: { [K in Exclude<keyof GardenSettings, 'me'>]: readonly GardenSettings[K][] } = {
+const DEFAULTS: GardenSettings = { look: 'paper', light: 'day', friends: true, move: 1, crowd: 'all', contrast: 'normal', text: 'normal', letters: 'look', loud: false, helper: null, me: '', middle: '' };
+const ALLOWED: { [K in Exclude<keyof GardenSettings, 'me' | 'middle'>]: readonly GardenSettings[K][] } = {
   look: LOOK_IDS, light: ['day', 'evening'], friends: [true, false], move: [0, 1, 2], crowd: ['few', 'some', 'all'],
   contrast: ['normal', 'strong'], text: ['normal', 'large'], letters: ['look', 'legible'], loud: [true, false], helper: [true, false, null],
 };
@@ -29,7 +31,7 @@ export function readSettings(): GardenSettings {
   const settings = { ...DEFAULTS };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, unknown>;
-    if (typeof saved?.me === 'string') settings.me = saved.me.slice(0, 60);
+    for (const key of ['me', 'middle'] as const) if (typeof saved?.[key] === 'string') settings[key] = (saved[key] as string).slice(0, 60);
     for (const key of Object.keys(ALLOWED) as (keyof typeof ALLOWED)[]) {
       if ((ALLOWED[key] as readonly unknown[]).includes(saved?.[key])) Object.assign(settings, { [key]: saved[key] });
     }

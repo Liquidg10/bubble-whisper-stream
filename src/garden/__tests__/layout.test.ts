@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayAtHeight, frameOf, layAtoms, layBubbles, layDays, layOneAtom, type Spot } from '../layout';
+import { dayAtHeight, frameOf, layBubbles, layDays, layLife, layOneAtom, type Spot } from '../layout';
 import { newBubble, readGarden } from '../model';
 
 const now = new Date(2026, 11, 30, 10, 0);
@@ -21,8 +21,7 @@ describe.each(SCREENS)('on a %s', (_, W, H) => {
   it('a very full today never piles up', () => { const at = layBubbles(many(40, () => 0), F); expect(crowded(at.spots, F)).toHaveLength(0); expect(at.hidden).toBeGreaterThan(0); });
   it('atoms and days hold together, empty or full', () => {
     for (const n of [0, 1, 40]) {
-      const tasks = mixed(n), atoms = layAtoms(tasks, 'garden', null, F), days = layDays(tasks, F);
-      expect(atoms.spots.every((s) => Number.isFinite(s.x + s.y))).toBe(true);
+      const tasks = mixed(n), days = layDays(tasks, F);
       expect(days.rows).toHaveLength(7);
       expect(days.spots.length + days.hidden).toBe(n);
     }

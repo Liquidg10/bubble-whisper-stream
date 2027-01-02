@@ -77,7 +77,7 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await openGarden(page);
       await expect(page.getByRole('heading', { name: 'Send the invoice' })).toBeVisible();
       await page.getByRole('button', { name: 'Atoms' }).click();
-      await expect(page.locator('.stage button.orb')).toHaveCount(TASKS.length);
+      await expect(page.locator('.strike')).toHaveCount(TASKS.length);
       for (const t of TASKS) expect(await saved(page, t.id)).toEqual(t);
     });
 
@@ -242,6 +242,30 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect.poll(async () => (await saved(page, 'form'))!.completed).toBe(false);
     });
 
+    test('striking something off sends it round every part of life it feeds', async ({ page }) => {
+      await openGarden(page);
+      await page.getByRole('button', { name: 'Atoms' }).click();
+      const line = page.getByRole('button', { name: /^Send the invoice\. Feeds work and money/ });
+      await line.hover();
+      await expect(page.getByText('You get paid', { exact: true })).toBeVisible();
+      await line.click();
+      await expect.poll(async () => (await saved(page, 'invoice'))!.completed).toBe(true);
+      await expect(page.getByRole('button', { name: 'Work, 1 done today' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Money, 1 done today' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Family', exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'Money, 1 done today' })).toBeVisible();
+      await page.getByRole('button', { name: /^Send the invoice\. Struck off/ }).click();
+      await expect.poll(async () => (await saved(page, 'invoice'))!.completed).toBe(false);
+      await expect(page.getByRole('button', { name: 'Money', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: /^You\. Change/ }).click();
+      await page.getByRole('textbox', { name: 'What goes in the middle' }).fill('A good dad');
+      await page.getByRole('button', { name: 'Keep it' }).click();
+      await expect(page.getByRole('button', { name: /^A good dad/ })).toBeVisible();
+      await page.getByRole('button', { name: 'Family', exact: true }).click();
+      await expect(page.locator('.strike')).toHaveCount(3);
+    });
+
     test('a meeting waits for a yes on each thing, and nothing is sent', async ({ page }) => {
       await openGarden(page);
       await page.getByRole('button', { name: /^Meeting/ }).click();
@@ -280,7 +304,8 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
           expect(violations.map((v) => `${where}: ${v.id} ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
         };
         await scan('home');
-        await page.getByRole('button', { name: 'Atoms' }).click(); await scan('atoms');
+        await page.getByRole('button', { name: 'Atoms' }).click(); await page.locator('.strike').nth(1).click(); await scan('atoms');
+        await page.getByRole('button', { name: 'Undo' }).click();
         await page.getByRole('button', { name: 'Bubbles' }).click(); await scan('bubbles');
         await page.getByRole('button', { name: 'Day by day' }).click(); await scan('days');
         await page.getByRole('button', { name: 'Line them up' }).click(); await scan('list');

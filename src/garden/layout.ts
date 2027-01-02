@@ -28,6 +28,18 @@ export function frameOf(W: number, H: number, friends: boolean, large: boolean):
   };
 }
 
+export interface LifeLayout { W: number; H: number; C: Point; R: Point; z: number; /** The list sits under the picture on a screen held upright. */ down: boolean; rowH: number; rowW: number; most: number; list: { left: number; top: number; width: number }; /** Where the picture ends. */ foot: number }
+/** The atoms get everything the narrow list doesn't need. */
+export function layLife({ W, H }: Frame, lines: number): LifeLayout {
+  const head = 62, acts = 84;
+  if (W / H < 0.95) {
+    const rowH = clamp(W * 0.115, 44, 62), gap = 8, fit = clamp(Math.floor((H * 0.34) / (rowH + gap)), 2, 4), rows = clamp(Math.ceil(lines / 2), 1, fit), top = H - acts - 60 - rows * (rowH + gap), tall = top - 10 - head, z = Math.min(W / 900, tall / 960);
+    return { W, H, down: true, z, C: [W / 2, head + tall / 2], R: [W / 2 - 146 * z, tall / 2 - 134 * z], rowH, rowW: (W - 24 - gap) / 2, most: rows * 2, list: { left: 12, top, width: W - 24 }, foot: top };
+  }
+  const wide = clamp(W * 0.168, 214, 330), x0 = 16 + wide, tall = H - head - 10, rowH = clamp(H * 0.056, 44, 60), z = Math.min((W - x0) / 1302, tall / 852) * 1.2, r = 128 * z;
+  return { W, H, down: false, z, C: [(x0 + W) / 2 + 4, head + tall / 2], R: [(W - x0) / 2 - r - 22 * z, tall / 2 - r - 4 * z], rowH, rowW: wide, most: clamp(Math.floor((H - 84 - 104) / (rowH + 8)), 3, 8), list: { left: 16, top: 76, width: wide }, foot: H };
+}
+
 export interface Spot { task: GardenTask; x: number; y: number; d: number }
 
 /** Bigger takes longer. A task nobody has timed gets the middle size. */
@@ -166,85 +178,6 @@ function ringsOn(look: LookId, F: Frame): { c: Point; rings: Point[][] } {
 interface Ball { x: number; y: number; d: number }
 export interface Tag extends Ball { text: string; edge: boolean }
 export interface Curve { from: Point; to: Point; area: AreaId | null; key: string }
-export interface AtomLayout { c: Point; core: number; spots: Spot[]; tags: Tag[]; curves: Curve[]; rings: Point[][]; hidden: number }
-
-const RING = [0, 1, 2] as const;
-const ringOf = (t: GardenTask) => Math.min(t.level, 2);
-
-/** Everything around one part of life, or around you. Rings follow time. */
-export function layAtoms(all: GardenTask[], look: LookId, focus: AreaId | null, F: Frame): AtomLayout {
-  const { c, rings } = ringsOn(look, F), { W, H, small } = F, topY = small ? 116 : 122, botY = H - (small ? 78 : 86), core = small ? 96 : 132;
-  const mine = focus ? all.filter((t) => areasOf(t).includes(focus)) : all, caps = small ? [4, 5, 5] : [6, 9, 9];
-  const taken: Ball[] = [{ x: c[0], y: c[1] - core * 0.1, d: core * (focus ? 0.95 : 1.12) }], spots: Spot[] = [], curves: Curve[] = [];
-  const groups = RING.map((k) => mine.filter((t) => ringOf(t) === k).slice(0, caps[k]).map((task): Spot => ({ task, x: NaN, y: NaN, d: sizeOf(task, F) * (small ? 0.8 : 0.86) })));
-  groups.forEach((its, k) => {
-    if (!its.length) return;
-    if (small) alongArc(its, rings[k].filter((p) => p[1] < c[1]), W, topY);
-    else around(its, rings[k], F, topY, botY, taken);
-    for (const o of its) {
-      if (Number.isNaN(o.x)) continue;
-      taken.push(o); spots.push(o);
-      if (focus && k === 0) curves.push({ key: o.task.id, from: c, to: [o.x, o.y], area: focus });
-    }
-  });
-  const tags = RING.map((k): Tag | null => {
-    const text = ['', 'This week', 'Later'][k];
-    if (!text) return null;
-    if (small) {
-      const near = spots.filter((s) => ringOf(s.task) === k && s.x - s.d / 2 < 92);
-      const y = near.length ? Math.max(...near.map((s) => s.y + s.d / 2)) + 15 : nearestY(rings[k].filter((p) => p[1] < c[1]), 30);
-      return { text, x: 0, y, d: 0, edge: true };
-    }
-    // The name of a ring sits on the ring, wherever nothing else does.
-    let best: Point | null = null, most = -1;
-    for (const p of rings[k]) {
-      if (p[0] <= 50 || p[0] >= W - 50 || p[1] <= topY + 14 || p[1] >= botY - 12) continue;
-      const free = Math.min(90, ...taken.map((u) => Math.hypot((u.x - p[0]) * 0.8, u.y - p[1]) - u.d / 2)) + (p[1] > c[1] ? 6 : 0);
-      if (free > most) { most = free; best = p; }
-    }
-    return best && { text, x: best[0], y: best[1], d: 0, edge: false };
-  }).filter((t): t is Tag => !!t);
-  return { c, core, spots, tags, curves, rings, hidden: mine.length - spots.length };
-}
-
-const nearestY = (arc: Point[], x: number) => arc.reduce((b, p) => (Math.abs(p[0] - x) < Math.abs(b[0] - x) ? p : b))[1];
-
-/** Evenly along the part of the ring that is on screen. */
-function around(its: Spot[], ring: Point[], F: Frame, topY: number, botY: number, taken: Ball[]) {
-  const d = Math.max(60, ...its.map((o) => o.d)), n = ring.length;
-  const free = ring.map((p, i) => ({ p, a: (i / n * 360 + 90) % 360 })).filter(({ p }) => p[0] > d / 2 + 6 && p[0] < F.W - d / 2 - 6 && p[1] > topY + d / 2 && p[1] < botY - d / 2).sort((a, b) => a.a - b.a);
-  if (!free.length) return;
-  const busy = [...taken];
-  its.forEach((o, i) => {
-    const want = Math.round((i + 0.5) / its.length * (free.length - 1));
-    let best: Point | null = null;
-    for (let q = 0; q < free.length && !best; q++) for (const g of [want + q, want - q]) {
-      const p = free[g]?.p;
-      if (p && !best && busy.every((u) => Math.hypot(u.x - p[0], u.y - p[1]) > (u.d + o.d) / 2 + 3)) best = p;
-    }
-    if (!best) return;
-    [o.x, o.y] = best;
-    busy.push(o);
-  });
-}
-/** On a phone only the top of each ring shows, so tasks sit along that arc. */
-function alongArc(its: Spot[], arc: Point[], W: number, topY: number) {
-  const sum = its.reduce((a, o) => a + o.d, 0), gap = Math.max(0, (W - 16 - sum) / its.length), over = clamp((sum - W + 16) / its.length + (gap ? 0 : 14), 0, 30), pack = Math.min(1, (W - 16) / sum);
-  let x = 8;
-  its.forEach((o, i) => { o.x = x + (o.d * pack + gap) / 2; x += o.d * pack + gap; o.y = nearestY(arc, o.x) + (its.length > 3 ? (i % 2 ? 1 : -1) * (6 + over) : 0); });
-  for (let q = 0; q < 200; q++) {
-    let hit = false;
-    its.forEach((a, i) => its.slice(i + 1).forEach((b) => {
-      const dx = b.x - a.x, dy = b.y - a.y, e = Math.hypot(dx, dy) || 1, need = (a.d + b.d) / 2 + 3;
-      if (e >= need) return;
-      hit = true;
-      const p = (need - e) / 3; a.x -= dx / e * p; b.x += dx / e * p; a.y -= dy / e * p; b.y += dy / e * p;
-    }));
-    for (const o of its) { const y = nearestY(arc, o.x); o.x = clamp(o.x, o.d / 2 + 6, W - o.d / 2 - 6); o.y = clamp(o.y, Math.max(topY + o.d / 2, y - 34), y + 34); }
-    if (!hit) return;
-  }
-}
-
 export interface OneAtomLayout {
   c: Point; d: number; rings: Point[][]; curves: Curve[];
   touches: (Ball & { area: AreaId; face: number; w: number })[];

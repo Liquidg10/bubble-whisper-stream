@@ -246,3 +246,17 @@ const FOLDS: [string, string][] = [
 export function FoldsSheet({ inside, onClose }: { inside: HTMLElement | null; onClose: () => void }) {
   return <Sheet title="Where each view went" inside={inside} onClose={onClose}><dl className="fold">{FOLDS.map(([a, b]) => <React.Fragment key={a}><dt>{a}</dt><dd>{b}</dd></React.Fragment>)}</dl></Sheet>;
 }
+
+/** What everything they do is for. Theirs to word, and theirs to leave alone. */
+export function MiddleSheet({ value, inside, onSave, onClose }: { value: string; inside: HTMLElement | null; onSave: (v: string) => void; onClose: () => void }) {
+  const [text, setText] = useState(value);
+  return (
+    <Sheet title="What goes in the middle?" middle autoFocus inside={inside} onClose={onClose}>
+      <p>Who you want to be, or what it’s all for. Everything you finish goes round it.</p>
+      <form className="bring" onSubmit={(e) => { e.preventDefault(); onSave(text.trim().slice(0, 30)); }}>
+        <input type="text" className="big" autoFocus aria-label="What goes in the middle" placeholder="A good dad" value={text} maxLength={30} autoComplete="off" onChange={(e) => setText(e.target.value)} />
+        <div className="ends"><button type="submit" className="go">Keep it</button>{value && <button type="button" onClick={() => onSave('')}>Just me</button>}</div>
+      </form>
+    </Sheet>
+  );
+}

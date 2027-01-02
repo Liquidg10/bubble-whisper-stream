@@ -52,6 +52,10 @@ export const faceUrl = (area: AreaId, pose: Pose = 'idle') => picture(`c_${AREAS
 export const thumbUrl = (look: LookId) => picture(`${look}_thumb`);
 export const sceneUrl = (look: LookId, portrait: boolean, down: boolean, layer: 'A' | 'B' | 'C' | 'X') =>
   picture(`${look}${down ? '_down' : ''}_${portrait ? 'p' : 'd'}_${layer}`);
+/** The ball an atom is made of, or null where it is drawn plain. Water has its own, and the rest are bright felt. */
+export const atomUrl = (look: LookId, a: AreaId | 'middle') => (look === 'plain' ? null : look === 'tide' && a !== 'middle' ? picture(`o_glass_${a}_0`) : picture(`a_${a}`));
+export const atomSceneUrl = () => picture('paper_atoms');
+export const grainUrl = () => picture('paper_grain');
 /** A task with no part of life yet borrows the home picture, drawn without its color. */
 export const orbUrl = (look: LookId, area: AreaId | null, started: boolean) =>
   LOOKS[look].orb ? picture(`o_${LOOKS[look].orb}_${area ?? 'home'}_${started ? 1 : 0}`) : null;

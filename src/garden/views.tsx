@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AREAS, faceUrl, type AreaId, type LookId } from './areas';
-import { curvePath, dayAtHeight, dayOfRow, layAtoms, layBubbles, layDays, layOneAtom, sizeOf, type Curve, type Frame, type Point, type Spot } from './layout';
+import { curvePath, dayAtHeight, dayOfRow, layBubbles, layDays, layOneAtom, sizeOf, type Curve, type Frame, type Point, type Spot } from './layout';
 import { areasOf, inOrder, isPersonal, isStarted, LEVELS, listOf, nextStep, sayLength, sayWhen, stepsDone, whyHere, type Finished, type GardenTask } from './model';
 import { Face, Orb, orbLabel } from './pieces';
 import { addDays, lifeDay } from './thinking';
@@ -151,33 +151,6 @@ function Threads({ F, curves, rings }: { F: Frame; curves: Curve[]; rings: Point
     </svg>
   );
 }
-const COURT: [AreaId, number, number, number][] = [['work', -0.34, -0.1, 0.72], ['family', 0.24, -0.12, 0.74], ['home', -0.3, 0.22, 0.6], ['body', 0.34, 0.24, 0.54], ['money', 0.02, 0.32, 0.46]];
-
-export function AtomsView({ tasks, now, F, look, friends, touched, focus, onOpen, onFocus }: ViewProps & { focus: AreaId | null; onFocus: (a: AreaId | null) => void }) {
-  const at = useMemo(() => layAtoms(tasks, look, focus, F), [tasks, look, focus, F]);
-  const court = focus ? [[focus, 0, 0.36, 1] as (typeof COURT)[number]] : COURT;
-  return (
-    <>
-      <Threads F={F} curves={at.curves} rings={look === 'plain' ? at.rings : null} />
-      <div className="marks" aria-hidden="true">
-        {at.tags.map((t) => <span key={t.text} className={`tag ${t.edge ? 'edge' : 'ringtag'}`} style={{ left: t.x, top: t.y }}>{t.text}</span>)}
-      </div>
-      {friends
-        ? court.map(([a, x, y, s]) => (
-          <button key={a} type="button" className="friend" aria-label={focus === a ? 'Show everything' : `Only ${AREAS[a].name}`} style={{ left: at.c[0] + x * at.core, top: at.c[1] + y * at.core, height: at.core * s, zIndex: Math.round(y * 10) + 5 }} onClick={() => onFocus(focus === a ? null : a)}><img alt="" src={faceUrl(a)} /></button>
-        ))
-        : <div className="orb flat core" style={{ '--x': `${at.c[0]}px`, '--y': `${at.c[1]}px`, '--d': `${at.core * 0.8}px`, '--f': '17px', '--c': focus ? AREAS[focus].tint[0] : 'var(--act)', color: focus ? undefined : 'var(--acti)' } as React.CSSProperties}><i /><b>{focus ? AREAS[focus].name : 'You'}</b></div>}
-      {at.spots.map((s) => {
-        const others = areasOf(s.task).filter((a) => a !== (focus ?? areasOf(s.task)[0])).slice(0, 3);
-        return (
-          <Orb key={s.task.id} data-task={s.task.id} task={s.task} look={look} d={s.d} at={s} touched={touched.get(s.task.id)} aria-label={orbLabel(s.task, now)} onClick={() => onOpen(s.task.id)}
-            extra={others.map((a, i) => { const turn = (friends ? -52 + i * 104 : [-52, 100, 208][i]) * Math.PI / 180, r = s.d * 0.47, x = s.d / 2 + Math.sin(turn) * r, y = s.d / 2 - Math.cos(turn) * r; return friends ? <img key={a} className="mini" alt="" src={faceUrl(a)} style={{ left: x - 18, top: y - 25 }} /> : <span key={a} className="miniball" style={{ left: x - 13, top: y - 13 }}><Face area={a} friends={false} /></span>; })} />
-        );
-      })}
-    </>
-  );
-}
-
 export function OneAtomView({ task, tasks, now, F, look, friends, touched, onOpen, onCenter }: ViewProps & { task: GardenTask; onCenter: (id: string) => void }) {
   const at = useMemo(() => layOneAtom(task, look, F), [task, look, F]);
   return (
