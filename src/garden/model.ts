@@ -16,7 +16,7 @@ import { AREAS, areaOfDomain, isArea, nameOfDomain, type AreaId } from './areas'
 import { addDays, guessAreas, lifeDay, sayTime } from './thinking';
 import { learned, learnWords, readWords } from './words';
 
-/** 0 today, 1 this week, 2 later, 3 no date. Height in Bubbles, rings in Atoms. */
+/** 0 today, 1 this week, 2 later, 3 no date. Across in Bubbles, rings in Atoms. */
 export type Level = 0 | 1 | 2 | 3;
 export const LEVELS = ['Today', 'This week', 'Later', 'No date'] as const;
 /** A date this far behind stops pulling on a task, so an old pile never fills today. */
@@ -34,6 +34,10 @@ export interface Touch {
 }
 export interface Tie { id: string; why: string; linkId: string; ownerId: string }
 export interface Step { id: string; title: string; done: boolean }
+/** One move forward, or back. `to` is how far along it was after it, 0 to 1. */
+export interface Hop { at: number; to: number }
+/** The places something passes on its way. The first is where everything begins. */
+export const STAGES = [[0, 'Not started'], [0.2, 'Started'], [0.5, 'Halfway'], [0.85, 'Nearly there'], [1, 'Done']] as const;
 
 export interface GardenTask {
   id: string;
@@ -63,12 +67,18 @@ export interface GardenTask {
   fixed: boolean;
   /** Somebody else has this one. Null when it's the person's own. */
   who: string | null;
-  /** Sideways place, 0 to 1. Up and down belongs to time. */
-  x: number;
+  /** How far along it is, 0 to 1. The steps tell, unless the person has said. */
+  along: number;
+  /** How it got there, oldest first. */
+  trail: Hop[];
+  /** Minutes worked on it with the timer. */
+  spent: number;
+  /** How high the person put it in Bubbles, 0 to 1, or null to let it find its own height. */
+  lift: number | null;
 }
 
 /** The garden's own small record, kept inside the bubble's metadata. */
-interface GardenNote { pin?: boolean; working?: boolean; x?: number; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean; who?: string }
+interface GardenNote { pin?: boolean; working?: boolean; lift?: number; along?: number; trail?: Hop[]; time?: string | null; matters?: boolean; doneAt?: number; noGuess?: boolean; who?: string }
 const noteOf = (task: Pick<Task, 'metadata'>): GardenNote => {
   const note = task.metadata?.garden as unknown;
   return note && typeof note === 'object' && !Array.isArray(note) ? note as GardenNote : {};
@@ -77,12 +87,15 @@ const isClock = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|
 const clockOf = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** The same task always starts in the same place. */
-function restingX(id: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
-  return 0.08 + ((h >>> 0) % 1000) / 1000 * 0.84;
+const part = (v: unknown): number | null => (finite(v) ? Math.max(0, Math.min(1, v)) : null);
+const stepsOf = (task: Pick<Task, 'metadata'>) => (Array.isArray(task.metadata?.outliner?.steps) ? task.metadata.outliner.steps.filter((s) => s && typeof s.title === 'string') : []);
+/** What the person said wins until the next step is ticked. Being under way counts as having started. */
+function alongOf(task: Pick<Task, 'metadata'>): number {
+  const note = noteOf(task), steps = stepsOf(task), said = part(note.along);
+  const told = said ?? (steps.length ? steps.filter((s) => s.completed).length / steps.length : 0);
+  return told || (note.working && said == null ? STAGES[1][0] : 0);
 }
+const hopsOf = (note: GardenNote): Hop[] => (Array.isArray(note.trail) ? note.trail.filter((h) => h && finite(h.at) && part(h.to) != null) : []);
 
 export const daysFrom = (date: Date, today: Date) => Math.round((addDays(date, 0).getTime() - today.getTime()) / 864e5);
 
@@ -129,7 +142,6 @@ export function readGardenTask(bubble: Bubble, now: Date, habits = NO_HABITS): G
   if (day != null && day < -LET_GO_AFTER) day = null;
   const horizon = getHorizon(bubble);
   const level: Level = day != null ? (day <= 0 ? 0 : day <= 6 ? 1 : 2) : date ? 3 : horizon ? HORIZON_LEVEL[horizon] : 3;
-  const steps = Array.isArray(task.metadata?.outliner?.steps) ? task.metadata.outliner.steps : [];
   const matrix = task.view?.matrix;
   return {
     id: bubble.id,
@@ -137,7 +149,7 @@ export function readGardenTask(bubble: Bubble, now: Date, habits = NO_HABITS): G
     day, time, level, fixed,
     minutes: finite(task.estimatedMinutes) && task.estimatedMinutes > 0 ? task.estimatedMinutes : null,
     ...readTouches(task, habits),
-    steps: steps.filter((s) => s && typeof s.title === 'string').map((s) => ({ id: s.id, title: s.title, done: !!s.completed })),
+    steps: stepsOf(task).map((s) => ({ id: s.id, title: s.title, done: !!s.completed })),
     ties: [],
     matters: note.matters ?? (matrix?.importance ?? 0) >= 2,
     working: typeof note.working === 'boolean' ? note.working : null,
@@ -145,12 +157,20 @@ export function readGardenTask(bubble: Bubble, now: Date, habits = NO_HABITS): G
     pinned: !!note.pin,
     who: typeof note.who === 'string' && note.who.trim() ? note.who.trim() : null,
     unsorted: !matrix && !date && !horizon && !note.who,
-    x: finite(note.x) ? Math.max(0, Math.min(1, note.x)) : restingX(bubble.id),
+    along: alongOf(task), trail: hopsOf(note), lift: part(note.lift),
+    spent: finite(task.metadata?.focusSession?.actualMin) ? Math.max(0, Math.round(task.metadata.focusSession.actualMin)) : 0,
   };
 }
 
-/** How high a task hangs in Bubbles. Atoms and the list always go by the date. */
-export const placeOf = (t: GardenTask): Level => (t.pinned ? 0 : t.level);
+/** How much a task matters, 0 to 1, and so how high it floats in Bubbles. The list and Atoms go by the date. */
+export function weightOf(t: GardenTask): number {
+  if (t.pinned) return 1;
+  if (t.lift != null) return t.lift;
+  const sure = t.touches.filter((x) => x.sure).length;
+  return Math.min(0.98, 0.1 + (t.matters ? 0.42 : 0) + Math.min(3, sure) * 0.11 + (sure ? 0 : Math.min(1, t.touches.length) * 0.05) + Math.min(2, t.ties.length) * 0.05 + (isStarted(t) ? 0.06 : 0));
+}
+/** What is alike: mostly for the same part of life, or tied together. */
+export const alike = (a: GardenTask, b: GardenTask) => a.id === b.id || a.ties.some((t) => t.id === b.id) || (!!mainArea(a) && mainArea(a) === mainArea(b));
 // Something for today comes before something whose day has gone by, so a return never opens on old news.
 const rank = (t: GardenTask) => (t.who ? 5000 : 0) + (t.pinned ? -1000 : 0) + (t.day != null ? Math.max(t.day, 0) * 10 + (t.day < 0 ? 1 : 0) : [4, 45, 160, 900][t.level]) - (t.matters ? 5 : 0) - (isStarted(t) ? 2 : 0);
 
@@ -206,6 +226,29 @@ export const lookLike = (tasks: readonly GardenTask[], area: AreaId) => tasks.fi
 export const nextStep = (t: GardenTask): Step | null => t.steps.find((s) => !s.done) ?? null;
 export const stepsDone = (t: GardenTask) => t.steps.filter((s) => s.done).length;
 export const isStarted = (t: GardenTask) => t.working ?? (t.steps.some((s) => s.done) && t.steps.some((s) => !s.done));
+/** The last place it passed. */
+export const stageOf = (along: number) => STAGES.reduce((at, [from], i) => (along >= from - 0.001 ? i : at), 0);
+export const sayAlong = (t: GardenTask) => (t.steps.length && stepsDone(t) && Math.abs(t.along - stepsDone(t) / t.steps.length) < 0.001 ? `${stepsDone(t)} of ${t.steps.length} steps done` : t.along > 0 ? (t.along >= 1 ? 'All but done' : STAGES[stageOf(t.along)][1]) : '');
+/** What moved forward in the last week without being finished, furthest first. */
+export function movedLately(tasks: readonly GardenTask[], now: Date): { task: GardenTask; from: number }[] {
+  const since = now.getTime() - LATELY;
+  return tasks.flatMap((task) => {
+    const first = task.trail.findIndex((h) => h.at >= since), from = first > 0 ? task.trail[first - 1].to : 0;
+    return first >= 0 && task.along > from + 0.001 ? [{ task, from }] : [];
+  }).sort((a, b) => b.task.along - b.from - (a.task.along - a.from));
+}
+/** "Started Tuesday, halfway yesterday." The way it came, in a few words. */
+export function sayTrail(t: GardenTask, now: Date): string {
+  const today = lifeDay(now), seen: string[] = [];
+  let stage = 0;
+  for (const h of t.trail) {
+    const to = stageOf(h.to);
+    if (to > stage) seen.push(`${STAGES[to][1].toLowerCase()} ${sayDay(daysFrom(new Date(h.at), today), now).replace(/^(T|Y|L)/, (c) => c.toLowerCase())}`);
+    else if (to < stage) seen.length = Math.min(seen.length, to);
+    stage = to;
+  }
+  return seen.length ? `${listOf(seen).replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
 
 /** The person's own life, as opposed to work and money. */
 export const isPersonal = (t: GardenTask) => !t.who && !!AREAS[mainArea(t) ?? '']?.own;
@@ -239,11 +282,20 @@ export function whyHere(t: GardenTask, now: Date): string {
   const and = isStarted(t) ? ' and you’ve started it' : '', red = t.matters ? ' It needs more attention.' : '';
   if (t.who) return `${t.who} has this one.${day ? ` It’s for ${day}.` : ''}${red}`;
   if (t.pinned) return `You pinned it to the top${day ? `. It’s for ${day}` : ''}.${red}`;
-  if (t.level === 3) return `No date, so it rests at the bottom until you want it.${red}`;
+  if (t.level === 3) return `No date, so it can wait until you want it.${red}`;
   if (t.day == null) return t.level ? `You put it in ${LEVELS[t.level]}${and}.${red}` : `You put it near the top${and}.${red}`;
   if (t.day < 0) return `It was for ${day}, so it stays near the top.${red}`;
   if (t.level === 0) return `At the top because it’s for ${day}${and}.${red}`;
   return `It’s for ${day}${and}.${red || ' It rises as the day gets closer.'}`;
+}
+/** Why a task floats where it does in Bubbles: what makes it matter first, then when it's for. */
+export function whyFloats(t: GardenTask, now: Date): string {
+  const sure = t.touches.filter((x) => x.sure).map((x) => AREAS[x.area].name), feeds = sure.length > 1 ? `it feeds ${listOf(sure)}` : '';
+  const why = [t.matters && 'you said it needs more attention', feeds, t.ties.length > 1 && `it’s tied to ${t.ties.length} others`, isStarted(t) && 'you’ve started it'].filter((x): x is string => !!x).slice(0, 2);
+  const high = weightOf(t) >= 0.5, when = t.day == null ? '' : ` It’s for ${sayDay(t.day, now).replace(/^(T|L|Y)(?=oday|omorrow|ast|esterday)/, (c) => c.toLowerCase())}.`;
+  if (t.pinned) return `You pinned it, so it stays at the top.${when}`;
+  if (t.lift != null) return `You put it at this height.${when}`;
+  return `${why.length ? `${high ? 'It floats high' : 'It floats here'} because ${listOf(why)}.` : 'It floats low because nothing says it matters more than the rest.'}${when}`;
 }
 export function sayLength(minutes: number | null): string {
   if (minutes == null) return '';
@@ -260,7 +312,12 @@ export interface Change {
   /** Used only together with `day`. */
   time?: string | null;
   minutes?: number;
-  x?: number;
+  /** How high it floats in Bubbles. Null lets it find its own height again. */
+  lift?: number | null;
+  /** How far along it is, in the person's own judgment. */
+  along?: number;
+  /** Minutes just worked on it. */
+  worked?: number;
   matters?: boolean;
   soon?: boolean;
   steps?: Step[];
@@ -301,25 +358,40 @@ function setDay(task: Task, day: number | null, time: string | null, now: Date) 
 
 export function changeBubble(bubble: Bubble, change: Change, now: Date): Bubble {
   return edited(bubble, (task) => {
+    const was = alongOf(task);
     // Only the first line is the name. What comes after it is notes, and a new name leaves those alone.
     const [name, ...rest] = (task.title ?? '').split('\n');
     if (change.title?.trim()) task.title = [change.title.trim(), ...rest].join('\n');
     if (change.notes !== undefined) { task.title = change.title?.trim() || name; task.description = change.notes.trim() || undefined; }
-    if (change.working !== undefined) jot(task, { working: change.working });
+    if (change.working !== undefined) {
+      // Setting something aside never undoes how far it got.
+      if (!change.working && was && noteOf(task).along === undefined && !stepsOf(task).some((s) => s.completed)) jot(task, { along: was });
+      jot(task, { working: change.working });
+    }
     if (change.who !== undefined) jot(task, { who: change.who?.trim() || undefined });
     if (change.day !== undefined && !finite(task.start)) setDay(task, change.day, change.time ?? null, now);
     if (change.minutes) {
       task.estimatedMinutes = change.minutes;
       if (task.metadata?.outliner) task.metadata = { ...task.metadata, outliner: { ...task.metadata.outliner, estimateMin: change.minutes } };
     }
-    if (change.x !== undefined) jot(task, { x: Math.round(change.x * 1000) / 1000 });
+    if (change.lift !== undefined) jot(task, { lift: change.lift == null ? undefined : Math.round((part(change.lift) ?? 0) * 1000) / 1000 });
     if (change.matters !== undefined) {
       const urgency = change.soon === undefined ? task.view?.matrix?.urgency ?? 1 : change.soon ? 3 : 1, importance = change.matters ? 3 : 1;
-      jot(task, { matters: change.matters });
+      // A height given by hand was about how much it mattered then.
+      jot(task, { matters: change.matters, lift: undefined });
       task.view = { ...task.view, matrix: { urgency, importance, quadrant: urgency >= 2 ? (importance >= 2 ? 1 : 3) : importance >= 2 ? 2 : 4 } };
     }
     if (change.pin !== undefined) jot(task, { pin: change.pin || undefined });
     if (change.steps) task.metadata = { ...task.metadata, outliner: { ...task.metadata?.outliner, steps: change.steps.map((s) => ({ ...task.metadata?.outliner?.steps?.find((o) => o.id === s.id), id: s.id, title: s.title, completed: s.done })) } };
+    // Ticking a step says how far along it is, so an older answer makes way.
+    if (change.steps && change.along === undefined) jot(task, { along: undefined });
+    if (change.along !== undefined) jot(task, { along: part(change.along) ?? 0, working: change.along > 0 });
+    if (change.worked) {
+      const had = task.metadata?.focusSession, end = now.getTime();
+      task.metadata = { ...task.metadata, focusSession: { ...had, actualMin: (finite(had?.actualMin) ? had.actualMin : 0) + Math.round(change.worked), startedAt: had?.startedAt ?? end - change.worked * 60_000, completedAt: end } };
+    }
+    const to = alongOf(task);
+    if (to !== was) jot(task, { trail: [...hopsOf(noteOf(task)), { at: now.getTime(), to }].slice(-24) });
     if (change.done !== undefined) { task.completed = change.done; jot(task, { doneAt: change.done ? now.getTime() : undefined, working: undefined }); }
   });
 }
@@ -360,7 +432,7 @@ export interface NewTask {
   areas?: AreaId[];
   /** Parts of life suggested for them, still to confirm. */
   maybe?: Partial<Record<AreaId, string>>;
-  steps?: string[]; x?: number;
+  steps?: string[];
   who?: string | null; notes?: string;
 }
 export function newBubble(from: NewTask, now: Date): Bubble {
@@ -376,7 +448,6 @@ export function newBubble(from: NewTask, now: Date): Bubble {
     ...(from.steps?.length && { metadata: { outliner: { steps: from.steps.map((title) => ({ id: crypto.randomUUID(), title, completed: false })) } } }),
   };
   setDay(task, from.day, from.time ?? null, now);
-  if (from.x !== undefined) jot(task, { x: from.x });
   if (from.who) jot(task, { who: from.who });
   if (from.notes) task.description = from.notes;
   return taskToBubble(task);

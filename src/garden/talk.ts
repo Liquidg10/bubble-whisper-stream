@@ -6,7 +6,7 @@
  * really there before anything moves.
  */
 import { AREAS, spoken, AREA_IDS, CREATURES, type AreaId, type LookId } from './areas';
-import { areasOf, daysFrom, inOrder, isPersonal, isStarted, listOf, nextStep, sayDay, sayExactDay, stepsDone, whyHere, type GardenTask } from './model';
+import { areasOf, daysFrom, inOrder, isPersonal, isStarted, listOf, nextStep, sayDay, sayExactDay, STAGES, stepsDone, whyFloats, whyHere, type GardenTask } from './model';
 import { fromKey, lifeDay, readThought, sayTime, splitDump } from './thinking';
 import { readWords } from './words';
 
@@ -25,6 +25,8 @@ export type Op =
   | { op: 'set'; key: 'friends'; value: boolean }
   | { op: 'set'; key: 'move'; value: 0 | 1 | 2 }
   | { op: 'parts' } | { op: 'part'; how: 'add'; name: string; into: AreaId | null } | { op: 'part'; how: 'in'; area: AreaId; into: AreaId | null } | { op: 'part'; how: 'name'; area: AreaId; name: string } | { op: 'part'; how: 'off'; area: AreaId }
+  | { op: 'along'; id: string; to: number }
+  | { op: 'timer'; how: 'work' | 'rest'; id?: string; minutes?: number } | { op: 'timer'; how: 'hold' | 'go' | 'stop' | 'left' }
   | { op: 'meeting' } | { op: 'meet'; answer: 'yes' | 'no' | 'all'; who?: string }
   | { op: 'back' } | { op: 'scroll'; to: 'down' | 'up' | 'top' | 'bottom' } | { op: 'another' }
   | { op: 'undo' } | { op: 'sort' } | { op: 'mail' } | { op: 'put-away' };
@@ -50,6 +52,8 @@ export interface Scene {
   back?: boolean;
   /** The last change, so "and the invoice" can mean the same again. */
   lastOp?: Op | null;
+  /** What the timer is doing, if there is one. */
+  timer?: 'running' | 'held' | 'over' | null;
   /** A meeting's line is waiting for an answer, and these are the people it could be for. */
   meeting?: { people: string[] } | null;
 }
@@ -116,7 +120,7 @@ function justAName(raw: string, c: Scene): Plan | null {
   return t && k.every((x) => keys(t.title).includes(x)) ? { say: 'Here it is.', ops: [{ op: 'read', id: t.id }] } : null;
 }
 
-const CHANGES = new Set<Op['op']>(['add', 'move', 'done', 'remove', 'steps', 'matters', 'pin', 'working']);
+const CHANGES = new Set<Op['op']>(['add', 'move', 'done', 'remove', 'steps', 'matters', 'pin', 'working', 'along']);
 /** "The invoice is done, move the gym to Friday and flag the brakes." Used only when every part is clear on its own. */
 export function severalHere(raw: string, c: Scene): Plan | null {
   const parts = raw.split(/(?:[.;!?]\s+|,\s*(?:and\s+|then\s+|oh\s+|but\s+)*|\s+(?:and then|and also|and|then|but)\s+)/i).map((p) => p.replace(/^(?:(?:ok(?:ay)?|so|um+|uh+|oh|and|also|then|please)[,\s]+)+/i, '').trim()).filter(Boolean);
@@ -154,9 +158,9 @@ function sameAgain(raw: string, c: Scene): Plan | null {
 
 /* ---------- how soon to act ---------- */
 /** Ways of asking that are finished the moment they make sense, and easy to take back. */
-const AT_ONCE = new Set<Op['op']>(['done', 'start', 'open', 'read', 'atom', 'home', 'show', 'set', 'undo', 'back', 'scroll', 'another', 'put-away', 'parts', 'meeting', 'matters', 'pin', 'working', 'mail', 'sort']);
+const AT_ONCE = new Set<Op['op']>(['done', 'start', 'open', 'read', 'atom', 'home', 'show', 'set', 'undo', 'back', 'scroll', 'another', 'put-away', 'parts', 'meeting', 'matters', 'pin', 'working', 'along', 'mail', 'sort']);
 /** These often go on for a word or two: "to Friday", "to Friday morning". */
-const SHORTLY = new Set<Op['op']>(['move', 'steps', 'meet']);
+const SHORTLY = new Set<Op['op']>(['move', 'steps', 'meet', 'timer']);
 /** A phrase that plainly isn't over yet. */
 const HANGS = /(?:^|\s)(?:the|a|an|my|to|me|of|with|and|in|is|are|for|at|from|as|not|show|open|go|until|by|or|but|then)$/i;
 /** How long to wait, in ms, before doing what has been said so far. Null means it isn't an everyday command yet. */
@@ -199,6 +203,41 @@ export function peek(raw: string, c: Scene): string | null {
   return o.op === 'undo' ? 'Undo the last change' : o.op === 'back' ? 'Go back' : o.op === 'set' ? plan.say.replace(/\.$/, '') : null;
 }
 
+const MINUTES: Record<string, number> = { five: 5, ten: 10, fifteen: 15, twenty: 20, 'twenty five': 25, 'twenty-five': 25, thirty: 30, 'half an hour': 30, 'half hour': 30, forty: 40, 'forty five': 45, 'forty-five': 45, sixty: 60, 'an hour': 60 };
+const LONGS = `(\\d{1,3}|${Object.keys(MINUTES).join('|')})(?:[- ]?(?:minutes?|mins?))?`;
+const minutesIn = (x: string | undefined) => { const n = x ? MINUTES[x] ?? Number(x) : NaN; return n >= 1 && n <= 180 ? n : undefined; };
+type About = (x: string) => GardenTask | null;
+/** Work a while, take a break. */
+function timerHere(s: string, c: Scene, about: About): Plan | null {
+  const plan = (op: Extract<Op, { op: 'timer' }>, say = ''): Plan => ({ say, ops: [op] }), is = (r: string) => s.match(new RegExp(`^(?:${r})$`));
+  let m: RegExpMatchArray | null;
+  if ((m = is(`(?:i need |i want |i'll |i'm |let's |time to |time for )?(?:take |taking |have |give me |start )?(?:a|my|an|the)? ?(?:quick |short |little |long )?(?:${LONGS} )?break(?: time)?(?: (?:for|of) ${LONGS})?(?: now)?`))) return plan({ op: 'timer', how: 'rest', minutes: minutesIn(m[1] ?? m[2]) });
+  if (is('(?:stop|end|cancel|kill|turn off|clear|lose) (?:the |my )?(?:timer|pomodoro)|(?:stop|end) (?:the |my )?break')) return plan({ op: 'timer', how: 'stop' });
+  if (is("how (?:long|much time|many minutes)(?: is| do i| have i| are| has it)?(?: got| have)?(?: left)?(?: on (?:the|my) (?:timer|break))?|what'?s (?:left )?on the timer|time left|how much longer")) return plan({ op: 'timer', how: 'left' });
+  if (is('(?:pause|hold|freeze) (?:the |my )?(?:timer|break|pomodoro)') || (c.timer === 'running' && is('pause|hold on|pause (?:it|that)'))) return plan({ op: 'timer', how: 'hold' });
+  if (is('(?:resume|restart|unpause) (?:the |my )?(?:timer|break)') || (c.timer && is('resume|keep going|carry on|back to (?:it|work)|unpause'))) return plan({ op: 'timer', how: 'go' });
+  const first = `(?:start|set|run|put on|give me)(?: me)?(?: an?| the| my| another)?(?: work| focus)?`;
+  if ((m = is(`${first}(?: ${LONGS})?(?: work| focus)? (?:timer|pomodoro)(?: (?:for|of) ${LONGS})?(?: (?:for|on|to|and) (.+))?`) ?? is('()()pomodoro'))) {
+    const t = m[3] ? about(m[3].replace(/^(?:work on|do|start) /, '')) : null;
+    return m[3] && !t ? null : plan({ op: 'timer', how: 'work', ...(t && { id: t.id }), minutes: minutesIn(m[1] || m[2]) });
+  }
+  if ((m = is(`(?:work|focus|working|focusing|start|do|spend time)(?: on)? (.+?) for ${LONGS}`)) && minutesIn(m[2])) { const t = about(m[1]); if (t) return plan({ op: 'timer', how: 'work', id: t.id, minutes: minutesIn(m[2]) }); }
+  if ((m = is(`(?:give me |spend |do |let's do )?${LONGS} (?:on|for) (.+)`)) && /min|hour|^(?:give|spend|do|let)/.test(s)) { const t = about(m[2]); if (t) return plan({ op: 'timer', how: 'work', id: t.id, minutes: minutesIn(m[1]) }); }
+  return null;
+}
+/** "I'm halfway through the pitch." Where something has got to, short of done. */
+function alongHere(s: string, about: About): Plan | null {
+  const near = '(?:nearly|almost|just about|about|pretty much) (?:done|finished|there|ready)', half = '(?:about |around )?(?:half ?way|half)(?: (?:done|there|finished|through))?';
+  const hit = (r: RegExp, to: number) => { const m = s.match(r), t = m && about(m[1]); return t ? { t, to } : null; };
+  const found = hit(new RegExp(`^(?:i'm |i am |we're )?${near} (?:with |on )?(.+)$`), 0.85) ?? hit(new RegExp(`^(.+?) (?:is|are) ${near}$`), 0.85) ?? hit(new RegExp(`^(?:i'm |i am |we're |i got |i've got )?${half} (?:through |with |on |into )?(.+)$`), 0.5) ?? hit(new RegExp(`^(.+?) (?:is|are) ${half}$`), 0.5)
+    ?? hit(/^(?:i(?:'ve| have)? |we )(?:just |already |finally )?(?:started|began|begun|made a start|got going|got started)(?: on| with)? (.+)$/, 0.2) ?? hit(/^(?:i )?(?:haven't|have not|didn't) (?:even )?(?:started|start|begun|touched|touch)(?: on)? (.+?)(?: yet)?$/, 0);
+  const pct = !found && (s.match(/^(.+?) (?:is|are) (?:at |about )*(\d{1,2}) ?(?:%|percent)(?: done| finished)?$/) ?? s.match(/^(?:i'm )?(?:about )?(\d{1,2}) ?(?:%|percent) (?:done )?(?:through|with|on|into) (.+)$/)), flip = pct && /^\d+$/.test(pct[1]), t = pct && about(pct[flip ? 2 : 1]);
+  const got = found ?? (t ? { t, to: Number(pct[flip ? 1 : 2]) / 100 } : null);
+  if (!got) return null;
+  const name = [...STAGES].reverse().find(([at]) => got.to >= at - 0.001)[1];
+  return { say: `${got.t.title}: ${name.replace(/^./, (x) => x.toLowerCase())}.`, ops: [{ op: 'along', id: got.t.id, to: got.to }] };
+}
+
 function oneHere(raw: string, c: Scene): Plan | null {
   const s = raw.trim().replace(/[.!?]+$/, '').toLowerCase().replace(/[’]/g, "'")
     .replace(/^(?:(?:ok(?:ay)?|hey|so|um+|uh+|well|alright|please|and|now|can you|could you|would you|let's)[,\s]+)+/, '').replace(/[,\s]+please$/, '');
@@ -239,6 +278,10 @@ function oneHere(raw: string, c: Scene): Plan | null {
   if ((m = s.match(/^(?:take|move|bring) (.+?) out of (.+)$/))) { const area = areaCalled(m[1]), from = areaCalled(m[2]); if (area && from && AREAS[area].in === from) return act('', { op: 'part', how: 'in', area, into: null }); }
   if ((m = s.match(/^(?:rename|change the name of) (?:the |my )?(.+?)(?: (?:part|area))? (?:to|as) (.+)$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'name', area, name: m[2] }); }
   if ((m = s.match(/^(?:take|put|leave) (?:the )?(.+?) (?:out of|off|away from) (?:my|the) (?:life|parts(?: of (?:my )?life)?)$/) ?? s.match(/^(?:remove|delete|take out|put away|get rid of) (?:the |my )?(.+?) (?:part|area)(?: of (?:my )?life)?$/))) { const area = areaCalled(m[1]); if (area) return act('', { op: 'part', how: 'off', area }); }
+  const timed = timerHere(s, c, about);
+  if (timed) return timed;
+  const far = alongHere(s, about);
+  if (far) return far;
   if ((m = s.match(/^(?:scroll|page|go|move|keep going|further)(?: (?:a bit|a little|all the way|further|on))*(?: (down|up|to the (?:top|bottom|end)))(?: (?:a bit|a little|more|please))*$/))) return act('', { op: 'scroll', to: /top/.test(m[1]) ? 'top' : /bottom|end/.test(m[1]) ? 'bottom' : m[1] as 'up' | 'down' });
   if (/^(?:show me |see |give me )?(?:some )?more(?: of (?:them|it|those))?$|^(?:what else(?: is there| have i got)?|next page|keep going|the rest|show me the rest)$/.test(s)) return act('', { op: 'scroll', to: 'down' });
   if (/^(?:something else|another one|a different one|not that one|skip(?: it| that| this)?|next one|give me another(?: one)?)$/.test(s)) return act('', { op: 'another' });
@@ -326,7 +369,7 @@ function oneHere(raw: string, c: Scene): Plan | null {
     const read = readThought(`x ${m[2]}`, c.now), time = read.time;
     if (t && day !== undefined) {
       if (t.fixed) return FIXED(t);
-      const to = (on: number | null) => act(on == null ? `${t.title} rests at the bottom until you want it.` : `${t.title}: ${sayDay(on, c.now).replace(/^T(oday|omorrow)$/, 't$1')}${time ? ` at ${sayTime(time)}` : ''}.`, { op: 'move', id: t.id, day: on, ...(time && { time }) });
+      const to = (on: number | null) => act(on == null ? `${t.title} has no date now.` : `${t.title}: ${sayDay(on, c.now).replace(/^T(oday|omorrow)$/, 't$1')}${time ? ` at ${sayTime(time)}` : ''}.`, { op: 'move', id: t.id, day: on, ...(time && { time }) });
       return !rest && read.unclear ? { say: '', ops: [], which: whichOf(read.unclear, c.now, to) } : to(day);
     }
   }
@@ -335,14 +378,14 @@ function oneHere(raw: string, c: Scene): Plan | null {
     if (t?.fixed) return FIXED(t);
     if (t) {
       const day = /date/.test(m[0]) || t.level > 1 ? null : 8;
-      return act(day == null ? `${t.title} rests at the bottom until you want it.` : `${t.title} can wait. It’s in Later.`, { op: 'move', id: t.id, day });
+      return act(day == null ? `${t.title} can wait. It has no date now.` : `${t.title} can wait. It’s in Later.`, { op: 'move', id: t.id, day });
     }
   }
   if ((m = s.match(/^(un)?pin (.+?)(?: (?:to|at|from) the top)?$/) ?? s.match(/^()(?:keep|put|leave|stick) (.+?) (?:at|on|to) (?:the )?top$/))) {
     const t = about(m[2]);
     if (t) return m[1] ? act(`${t.title} goes back to where its day puts it.`, { op: 'pin', id: t.id, yes: false }) : act(`${t.title} stays at the top until you unpin it.`, { op: 'pin', id: t.id, yes: true });
   }
-  if ((m = s.match(/^why (?:is|are|does) (.+?) (?:there|here|so high|so low|(?:at |on |near )?(?:the )?(?:top|bottom)|first|up there|down there)$/))) { const t = about(m[1]); if (t) return act(whyHere(t, c.now), { op: 'show', view: 'bubbles', ids: [t.id] }); }
+  if ((m = s.match(/^why (?:is|are|does) (.+?) (?:there|here|so high|so low|(?:at |on |near )?(?:the )?(?:top|bottom)|first|up there|down there)$/))) { const t = about(m[1]); if (t) { const top = /top|bottom|first/.test(s) && c.looking !== 'bubbles'; return act(top ? whyHere(t, c.now) : whyFloats(t, c.now), { op: 'show', view: top ? 'list' : 'bubbles', ids: [t.id] }); } }
   if (/^(what (did|have) i (do|done|finish|finished|get done|gotten done)( today| this week| so far)?|show me what (i did|i've done|i finished|got done))$/.test(s)) return act('Here’s what got done, at the end of the list.', { op: 'show', view: 'list' });
   if ((m = s.match(/^(.+?) (?:really )?(?:matters|is (?:really |very )?important|is a big deal)( to me| a lot)?$/))) { const t = about(m[1]); if (t) return act(`${t.title} is red now.`, { op: 'matters', id: t.id, yes: true }); }
   if ((m = s.match(/^(?:delete|remove|get rid of|take off|scrap|drop) (.+)$/))) { const t = about(m[1]); if (t) return act(`${t.title} is gone.`, { op: 'remove', id: t.id }); }
@@ -367,7 +410,7 @@ export function addedHere(raw: string, now: Date, anyway = false, picked: Record
   const ops = read.map((r, i): Extract<Op, { op: 'add' }> => ({ op: 'add', title: r.title, day: picked[i] ?? (r.date ? daysAhead(r.date, now) : null), ...(r.time && { time: r.time }), minutes: r.minutes, areas: r.areas }));
   const [one] = ops, when = (o: typeof one) => `${sayDay(o.day, now)}${o.time ? ` at ${sayTime(o.time)}` : ''}`;
   const each = ops.slice(0, 4).map((o) => (o.day == null ? o.title : `${o.title}, ${when(o).replace(/^T(?=oday|omorrow)/, 't')}`)).join('. ');
-  return { ops, say: ops.length > 1 ? `Added ${count(ops.length).toLowerCase()}. ${each}${ops.length > 4 ? `. And ${ops.length - 4} more` : ''}.` : `Added “${one.title}”. ${one.day == null ? 'No date, so it rests at the bottom.' : `${when(one)}.`}` };
+  return { ops, say: ops.length > 1 ? `Added ${count(ops.length).toLowerCase()}. ${each}${ops.length > 4 ? `. And ${ops.length - 4} more` : ''}.` : `Added “${one.title}”. ${one.day == null ? 'No date, so it can wait.' : `${when(one)}.`}` };
 }
 
 /* ---------- the AI helper ---------- */
@@ -390,7 +433,7 @@ ${history.length ? `Just before: ${JSON.stringify(history.slice(-3))}\n` : ''}
 Answer: {"say": string, "ops": [op, ...]}
 Each op is one of:
 {"op":"add","title","day","time":"HH:MM" only if they gave a clock time,"min","areas":[1 to 3 of the parts above],"touches":{area: what finishing it does for that part of life, under 7 words},"steps":[0 to 3 tiny first actions],"links":[[existing task id, how the two affect each other, under 7 words]]}
-{"op":"move","id","day","time":optional}  {"op":"done","id"}  {"op":"start","id"}  {"op":"steps","id","done": how many steps are finished in total}  {"op":"matters","id","yes":true|false} marks it red because it needs more attention  {"op":"working","id","yes":true|false} whether they are in the middle of it now  {"op":"read","id"} holds its notes up on the screen to read  {"op":"pin","id","yes":true|false} keeps one task at the top  {"op":"change","id","title":optional,"min":optional,"areas":optional}  {"op":"remove","id"}
+{"op":"move","id","day","time":optional}  {"op":"done","id"}  {"op":"start","id"}  {"op":"steps","id","done": how many steps are finished in total}  {"op":"along","id","to": how far along they say it is, 0 to 1, when it isn't about steps}  {"op":"matters","id","yes":true|false} marks it red because it needs more attention  {"op":"working","id","yes":true|false} whether they are in the middle of it now  {"op":"read","id"} holds its notes up on the screen to read  {"op":"pin","id","yes":true|false} keeps one task at the top  {"op":"change","id","title":optional,"min":optional,"areas":optional}  {"op":"remove","id"}
 {"op":"link","id","to","why"}  {"op":"atom","id"} shows what one task touches  {"op":"home","id"} offers one task to do now
 {"op":"show","view":"home|bubbles|atoms|list|days","area":optional}
 
@@ -447,6 +490,7 @@ export function checkAnswer(answer: string, c: Scene): Plan | null {
     } else if (!t) continue;
     else if (o.op === 'move') { if (t.fixed) fixed = t; else if (day !== undefined) ops.push({ op: 'move', id: t.id, day, ...when }); }
     else if (o.op === 'steps') { if (typeof o.done === 'number' && Number.isFinite(o.done)) ops.push({ op: 'steps', id: t.id, done: Math.max(0, Math.round(o.done)) }); }
+    else if (o.op === 'along') { if (typeof o.to === 'number' && Number.isFinite(o.to)) ops.push({ op: 'along', id: t.id, to: Math.max(0, Math.min(0.95, o.to)) }); }
     else if (o.op === 'done' || o.op === 'start' || o.op === 'remove' || o.op === 'atom' || o.op === 'home' || o.op === 'read') ops.push({ op: o.op, id: t.id });
     else if (o.op === 'matters' || o.op === 'pin' || o.op === 'working') ops.push({ op: o.op, id: t.id, yes: o.yes !== false });
     else if (o.op === 'change') {

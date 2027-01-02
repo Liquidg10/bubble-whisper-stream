@@ -1,8 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AREAS, spoken, faceUrl, type AreaId, type LookId } from './areas';
-import { curvePath, dayAtHeight, dayOfRow, layBubbles, layDays, layOneAtom, sizeOf, type Curve, type Frame, type Point, type Spot } from './layout';
-import { areasOf, inOrder, isPersonal, isStarted, LEVELS, listOf, nextStep, sayLength, sayWhen, stepsDone, whyHere, type Finished, type GardenTask } from './model';
-import { Face, Orb, orbLabel } from './pieces';
+import { curvePath, dayOfRow, dropAt, layBubbles, layDays, layOneAtom, sizeOf, WHENS, type Curve, type Frame, type Point, type Spot } from './layout';
+import { alike, areasOf, inOrder, isPersonal, isStarted, listOf, movedLately, nextStep, sayAlong, sayLength, sayTrail, sayWhen, whyFloats, whyHere, type Finished, type GardenTask } from './model';
+import { Face, Orb, orbLabel, Track } from './pieces';
+import { leftOf, restFor, sayLeft, type Spans, type Timing } from './timer';
 import { addDays, lifeDay } from './thinking';
 
 export interface ViewProps {
@@ -13,7 +14,7 @@ export interface ViewProps {
 }
 
 /* ---------- moving a task by hand ---------- */
-interface Drop { task: GardenTask; x: number; y: number; /** Moved only sideways, so its day stays. */ level: boolean }
+interface Drop { spot: Spot; x: number; y: number; /** How far it was carried. */ by: { x: number; y: number } }
 function useDrag(onDrop: (d: Drop) => void) {
   const [held, setHeld] = useState<{ id: string; x: number; y: number } | null>(null);
   const from = useRef<{ spot: Spot; sx: number; sy: number; on: boolean } | null>(null), moved = useRef(false);
@@ -24,20 +25,22 @@ function useDrag(onDrop: (d: Drop) => void) {
     setHeld(null);
     moved.current = true;
     setTimeout(() => { moved.current = false; }, 60);
-    if (keep) onDrop({ task: g.spot.task, x: g.spot.x + e.clientX - g.sx, y: g.spot.y + e.clientY - g.sy, level: Math.abs(e.clientY - g.sy) < 26 });
+    const by = { x: e.clientX - g.sx, y: e.clientY - g.sy };
+    if (keep) onDrop({ spot: g.spot, x: g.spot.x + by.x, y: g.spot.y + by.y, by });
   };
   return {
     held,
     /** A press that ended a drag is not a press on the task. */
     justMoved: () => moved.current,
     grip: (spot: Spot) => ({
-      onPointerDown: (e: React.PointerEvent) => { if (e.button === 0) from.current = { spot, sx: e.clientX, sy: e.clientY, on: false }; },
+      // Held from the press, so a quick flick is never lost.
+      onPointerDown: (e: React.PointerEvent<HTMLElement>) => { if (e.button !== 0) return; from.current = { spot, sx: e.clientX, sy: e.clientY, on: false }; e.currentTarget.setPointerCapture(e.pointerId); },
       onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
         const g = from.current;
         if (!g) return;
         const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
         if (!g.on && Math.hypot(dx, dy) < 7) return;
-        if (!g.on) { g.on = true; e.currentTarget.setPointerCapture(e.pointerId); }
+        g.on = true;
         setHeld({ id: g.spot.task.id, x: g.spot.x + dx, y: g.spot.y + dy });
       },
       onPointerUp: (e: React.PointerEvent) => end(e, true),
@@ -45,23 +48,25 @@ function useDrag(onDrop: (d: Drop) => void) {
     }),
   };
 }
-export type Moved = { x: number; day?: number | null };
+export type Moved = { lift?: number; day?: number | null };
 
 /* ---------- Bubbles ---------- */
+/** Up is how much it matters, across is when. Nothing here is red: being higher says it. */
 export function BubblesView({ tasks, now, F, look, touched, onOpen, onMove }: ViewProps & { onMove: (t: GardenTask, to: Moved) => void }) {
-  const at = useMemo(() => layBubbles(tasks, F), [tasks, F]);
-  const drag = useDrag(({ task, x, y, level }) => {
-    const r = sizeOf(task, F) / 2;
-    onMove(task, { x: Math.max(0, Math.min(1, (x - F.l - r) / (F.r - F.l - 2 * r))), day: level ? undefined : dayAtHeight(y, at, task) });
-  });
+  const at = useMemo(() => layBubbles(tasks, F), [tasks, F]), [near, setNear] = useState<string | null>(null);
+  const drag = useDrag(({ spot, x, y, by }) => { const to = dropAt(x, y, by, at, spot); if (to.day !== undefined || to.lift !== undefined) onMove(spot.task, to); });
+  const about = drag.held ? null : at.spots.find((s) => s.task.id === near) ?? null, kin = about && at.spots.filter((s) => s !== about && alike(about.task, s.task));
+  const ties = about ? about.task.ties.flatMap((t) => at.spots.find((s) => s.task.id === t.id) ?? []) : [];
   return (
     <>
-      <div className="marks" aria-hidden="true">
-        {at.bands.map((b, i) => i !== 1 && <div key={i} className={`mark ${i ? '' : 'first'}`} style={{ top: b[0] }}><span className="tag">{i ? LEVELS[i] : 'This week'}</span></div>)}
+      <div className="whens" aria-hidden="true">
+        {at.cols.map((c, i) => <div key={c.when} className={i ? '' : 'first'} style={{ left: c.x0, width: c.x1 - c.x0, top: F.top, bottom: F.H - F.floor }}><span className="tag">{F.small && c.when === 2 ? 'Later' : WHENS[c.when]}</span></div>)}
       </div>
+      {ties.length > 0 && <svg className="threads" aria-hidden="true" viewBox={`0 0 ${F.W} ${F.H}`}>{ties.map((s) => <path key={s.task.id} d={`M${about.x} ${about.y}Q${(about.x + s.x) / 2} ${(about.y + s.y) / 2 + 40} ${s.x} ${s.y}`} />)}</svg>}
       {at.spots.map((s) => {
-        const held = drag.held?.id === s.task.id ? drag.held : null;
-        return <Orb key={s.task.id} data-task={s.task.id} task={s.task} look={look} d={s.d} at={held ?? s} touched={touched.get(s.task.id)} className={held ? 'drag' : ''} aria-label={orbLabel(s.task, now)} title={whyHere(s.task, now)} {...drag.grip(s)} onClick={() => { if (!drag.justMoved()) onOpen(s.task.id); }} />;
+        const held = drag.held?.id === s.task.id ? drag.held : null, far = about && kin.length > 0 && s !== about && !kin.includes(s);
+        return <Orb key={s.task.id} data-task={s.task.id} task={{ ...s.task, matters: false }} look={look} d={s.d} at={held ?? s} touched={touched.get(s.task.id)} className={held ? 'drag' : far ? 'far' : ''} aria-label={orbLabel(s.task, now)} title={whyFloats(s.task, now)} {...drag.grip(s)}
+          onPointerEnter={(e) => { if (e.pointerType === 'mouse') setNear(s.task.id); }} onPointerLeave={() => setNear(null)} onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setNear(s.task.id); }} onBlur={() => setNear(null)} onClick={() => { if (!drag.justMoved()) onOpen(s.task.id); }} />;
       })}
     </>
   );
@@ -69,7 +74,7 @@ export function BubblesView({ tasks, now, F, look, touched, onOpen, onMove }: Vi
 
 export function DaysView({ tasks, now, F, look, touched, onOpen, onMove }: ViewProps & { onMove: (t: GardenTask, to: Moved) => void }) {
   const at = useMemo(() => layDays(tasks, F), [tasks, F]);
-  const drag = useDrag(({ task, y }) => { const day = dayOfRow(y, at.rows); onMove(task, { x: task.x, day: day === Math.max(0, task.day ?? -1) ? undefined : day }); });
+  const drag = useDrag(({ spot: { task }, y }) => { const day = dayOfRow(y, at.rows); if (day !== Math.max(0, task.day ?? -1)) onMove(task, { day }); });
   return (
     <>
       <div className="marks" aria-hidden="true">
@@ -108,7 +113,7 @@ function useGlide(still: boolean, touched: Map<string, number>) {
 interface ListProps extends ViewProps { finished: Finished[]; still: boolean; talking: boolean; onDone: (t: GardenTask) => void; onBack: (d: Finished) => void }
 /** Everything in the order someone goes down it. Pressing a number finishes that one. */
 export function ListView({ tasks, finished, now, F, friends, touched, still, talking, onOpen, onDone, onBack }: ListProps) {
-  const box = useGlide(still, touched), sections = inOrder(tasks);
+  const box = useGlide(still, touched), sections = inOrder(tasks), moved = useMemo(() => movedLately(tasks, now), [tasks, now]);
   let n = 0;
   return (
     <div ref={box} className="lines" style={{ top: F.top + 2, bottom: F.H - F.floor + (talking && F.small ? 150 : 8) }} tabIndex={-1}>
@@ -123,7 +128,8 @@ export function ListView({ tasks, finished, now, F, friends, touched, still, tal
                 <button type="button" className={`num ${t.matters ? 'red' : ''}`} aria-label={`Finish “${t.title}”`} title="Done with it" onClick={() => onDone(t)}>{n}</button>
                 <button type="button" className="what" onClick={() => onOpen(t.id)}>
                   <b>{t.title}</b>
-                  <span>{[t.who, t.pinned || t.day != null || t.level === 2 ? sayWhen(t, now) : '', sayLength(t.minutes), stepsDone(t) > 0 && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</span>
+                  <span>{[t.who, t.pinned || t.day != null || t.level === 2 ? sayWhen(t, now) : '', sayLength(t.minutes), sayAlong(t).toLowerCase()].filter(Boolean).join(', ')}</span>
+                  {t.along > 0 && <i className="far-along" aria-hidden="true" style={{ '--a': t.along } as React.CSSProperties} />}
                   <span className="sr-only">{[t.matters && 'needs more attention', isPersonal(t) && 'your own life', listOf(areasOf(t).map((a) => AREAS[a].name))].filter(Boolean).join(', ')}</span>
                 </button>
                 <span className="faces" aria-hidden="true">{areasOf(t).map((a) => <Face key={a} area={a} friends={friends} />)}</span>
@@ -132,6 +138,12 @@ export function ListView({ tasks, finished, now, F, friends, touched, still, tal
           })}
         </section>
       ))}
+      {moved.length > 0 && (
+        <section aria-label="Moved along this week">
+          <h2>Moved along this week</h2>
+          {moved.map(({ task: t, from }) => <div key={t.id} className="line came"><button type="button" className="what" onClick={() => onOpen(t.id)}><b>{t.title}</b><Track along={t.along} from={from} /><span>{sayTrail(t, now)}</span></button></div>)}
+        </section>
+      )}
       {finished.length > 0 && (
         <section aria-label="Done this week">
           <h2>Done this week</h2>
@@ -211,16 +223,29 @@ export function HomeView({ tasks, now, F, look, pick, skip, onOpen, onStart, onE
   );
 }
 
-export function FocusView({ task, F, look, onStep, onDone, onStop }: { task: GardenTask; F: Frame; look: LookId; onStep: (id: string) => void; onDone: () => void; onStop: () => void }) {
-  const { d, y } = heroSize(F), step = nextStep(task), all = task.steps.length;
+interface FocusProps { task: GardenTask; F: Frame; look: LookId; timing: Timing; spans: Spans; onStep: (id: string) => void; onDone: () => void; onStop: () => void; onAlong: (along: number) => void }
+export function FocusView({ task, F, look, timing, spans, onStep, onDone, onStop, onAlong }: FocusProps) {
+  const { d, y } = heroSize(F), step = nextStep(task), all = task.steps.length, { timer: t, now } = timing, mine = t && (t.kind === 'rest' || t.task === task.id) ? t : null;
+  const rest = restFor(mine, spans.rest), resting = mine?.kind === 'rest', ring = mine && <svg className="clock" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48" /><circle className="on" cx="50" cy="50" r="48" pathLength={100} strokeDasharray={`${(leftOf(mine, now) / mine.minutes / 600).toFixed(2)} 100`} /></svg>;
+  const breakNow = <button type="button" className={mine?.over ? 'go' : ''} onClick={() => timing.rest(rest)}>Take {rest} minutes off</button>;
   return (
     <>
-      <Orb data-task={task.id} task={task} look={look} lit d={d} at={{ x: F.W / 2, y }} />
-      <div className="next" style={{ top: y + d / 2 + 14 }}>
-        <h1>{step ? step.title : all ? 'That was the last step' : 'Just this one thing'}</h1>
-        <p>{step ? `Step ${task.steps.indexOf(step) + 1} of ${all}` : 'Is it done?'}</p>
-        <div className="row">{step ? <button type="button" className="go" onClick={() => onStep(step.id)}>Did it</button> : <button type="button" className="go" onClick={onDone}>Yes, done</button>}<button type="button" onClick={onStop}>Stop here</button></div>
-      </div>
+      <Orb data-task={task.id} task={resting ? { ...task, title: '', along: 0 } : { ...task, along: mine ? 0 : task.along }} look={look} lit={!resting} d={d} at={{ x: F.W / 2, y }} className={resting ? 'resting' : ''} extra={ring} />
+      {resting ? (
+        <div className="next" style={{ top: y + d / 2 + 18 }}>
+          <h1>{mine.over ? 'Ready when you are' : 'Take a break'}</h1>
+          <p>{mine.over ? 'The break is over, and there’s no rush.' : `${sayLeft(mine, now)}. Stand up, get some water, look at something far away.`}</p>
+          <div className="row"><button type="button" className={mine.over ? 'go' : ''} onClick={() => timing.work(task.id, spans.work)}>Back to it</button><button type="button" onClick={onStop}>Stop here</button></div>
+        </div>
+      ) : (
+        <div className="next" style={{ top: y + d / 2 + (mine ? 18 : 14) }}>
+          <h1>{mine?.over ? `That’s ${mine.minutes} minutes` : step ? step.title : all ? 'That was the last step' : 'Just this one thing'}</h1>
+          <p>{mine?.over ? 'Time for a break, if you want one.' : step ? `Step ${task.steps.indexOf(step) + 1} of ${all}` : 'Is it done?'}</p>
+          <div className="row">{mine?.over ? <>{breakNow}<button type="button" onClick={() => timing.work(task.id, spans.work)}>Keep going</button></> : <>{step ? <button type="button" className="go" onClick={() => onStep(step.id)}>Did it</button> : <button type="button" className="go" onClick={onDone}>Yes, done</button>}<button type="button" onClick={onStop}>Stop here</button></>}</div>
+          {!mine?.over && <div className="timing">{mine ? <><b role="timer">{mine.ends == null ? `Paused, ${sayLeft(mine, now).replace(/^U/, 'u')}` : sayLeft(mine, now)}</b><button type="button" onClick={() => (mine.ends == null ? timing.carryOn() : timing.hold())}>{mine.ends == null ? 'Keep going' : 'Pause'}</button>{breakNow}</> : <button type="button" onClick={() => timing.work(task.id, spans.work)}>Work {spans.work} minutes, then a break</button>}</div>}
+          {!all && !mine?.over && <div className="far-set" role="group" aria-label="How far along"><Track along={task.along} />{([[0.5, 'Halfway'], [0.85, 'Nearly there']] as const).map(([to, name]) => <button key={to} type="button" aria-pressed={Math.abs(task.along - to) < 0.01} onClick={() => onAlong(to)}>{name}</button>)}</div>}
+        </div>
+      )}
     </>
   );
 }

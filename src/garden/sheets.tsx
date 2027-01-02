@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router-dom';
 import { AREAS, AREA_IDS, CREATURES, LOOK_IDS, LOOKS, thumbUrl, type AreaId } from './areas';
-import { daysFrom, isStarted, LEVELS, listOf, newStep, sayDay, sayExactDay, sayLength, sayWhen, stepsDone, whyHere, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
-import { Ball, Choice, Face, Orb, Pin } from './pieces';
+import { daysFrom, isStarted, LEVELS, listOf, newStep, sayDay, sayExactDay, sayLength, sayWhen, stepsDone, sayAlong, sayTrail, stageOf, STAGES, whyHere, type Change, type GardenTask, type Level, type NewTask, type Touch } from './model';
+import { Ball, Choice, Face, Orb, Pin, Track } from './pieces';
 import type { GardenSettings } from './settings';
 import { canSpeak } from './speech';
 import { fromKey, lifeDay, readThought, sayTime } from './thinking';
@@ -67,6 +67,7 @@ interface TaskSheetProps {
 }
 export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange, onTouch, onUntie, onTie, onDone, onRemove, onAtom, onRead, onParts, onOpen, onClose }: TaskSheetProps) {
   const [step, setStep] = useState(''), [tying, setTying] = useState(false);
+  const trail = sayTrail(t, now);
   const free = AREA_IDS.filter((a) => !t.touches.some((x) => x.area === a));
   const addStep = () => { if (!step.trim()) return; onChange({ steps: [...t.steps, newStep(step.trim())] }); setStep(''); };
   const pickDate = (key: string) => { if (key) onChange({ day: Math.round((fromKey(key).getTime() - lifeDay(now).getTime()) / 864e5), time: t.time }); };
@@ -74,7 +75,12 @@ export function TaskSheet({ task: t, tasks, now, friends, inside, idea, onChange
   return (
     <Sheet title={t.title} hideTitle inside={inside} onClose={onClose}>
       <Words big value={t.title} label="What it’s called" onSave={(title) => { if (title) onChange({ title }); }} />
-      <p>{[sayLength(t.minutes), isStarted(t) && `${stepsDone(t)} of ${t.steps.length} steps done`].filter(Boolean).join(', ')}</p>
+      <p>{[sayLength(t.minutes), sayAlong(t).toLowerCase(), t.spent > 0 && `${sayLength(t.spent)} on it so far`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}</p>
+
+      <h2>How far along</h2>
+      <Track along={t.along} />
+      <Choice label="How far along" value={stageOf(t.along)} options={STAGES.slice(0, 4).map(([, name], i) => [i, name] as const)} onPick={(i) => onChange({ along: STAGES[i][0] }, i > stageOf(t.along))} />
+      {trail && <p>{trail}</p>}
 
       <h2>Who has it</h2>
       <Words value={t.who ?? ''} label="Who has it" placeholder="You do. Type a name to hand it over." onSave={(who) => onChange({ who: who || null })} />
@@ -218,6 +224,11 @@ export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastC
       <Choice label="Movement" value={s.move} options={[[0, 'Still'], [1, 'Gentle'], [2, 'Lively']]} onPick={(move) => onChange({ move })} />
       <h2>How much at once</h2>
       <Choice label="How much at once" value={s.crowd} options={[['few', '5 tasks'], ['some', '8 tasks'], ['all', 'What fits']]} onPick={(crowd) => onChange({ crowd })} />
+      <h2>Timer</h2>
+      <Choice label="Work for" value={s.work} options={[[15, '15 minutes'], [25, '25 minutes'], [45, '45 minutes']]} onPick={(work) => onChange({ work })} /><div className="space" />
+      <Choice label="Then a break of" value={s.rest} options={[[5, '5 minute break'], [10, '10 minute break']]} onPick={(rest) => onChange({ rest })} /><div className="space" />
+      <Choice label="When the time is up" value={s.chime} options={[[true, 'A soft chime'], [false, 'No sound']]} onPick={(chime) => onChange({ chime })} />
+      <p className="small">After four stretches of work the break is three times as long.</p>
       <h2>Contrast</h2>
       <Choice label="Contrast" value={s.contrast} options={[['normal', 'Natural'], ['strong', 'Strong']]} onPick={(contrast) => onChange({ contrast })} />
       <h2>Light</h2>
@@ -239,9 +250,9 @@ export function YoursSheet({ settings: s, onChange, canListen, helperNote, lastC
 }
 
 const FOLDS: [string, string][] = [
-  ['Matrix', 'Help me sort, in Bubbles. Two questions, and the task floats or sinks. The four boxes side by side are still in the old Matrix.'],
-  ['Board', 'A task lights up once you’ve started it, and its steps are inside. Columns you named yourself are still in the old Board.'],
-  ['Pinboard', 'Drag a task sideways and it stays there. Things with no date rest on the floor. Up and down now means when.'],
+  ['Matrix', 'Bubbles. What matters more floats higher and what’s sooner sits further left, with no boxes to choose between.'],
+  ['Board', 'How far along, on every task. It shows where something started and how far it has come. Columns you named yourself are still in the old Board.'],
+  ['Pinboard', 'Drag a bubble up or down and it stays at that height.'],
   ['List', 'Line them up, in Bubbles. This week, then what you’re working on, then the rest. Press a number and it’s done.'],
   ['Calendar', 'Day by day, in Bubbles, and the rings in Atoms. Hours and months are still in Calendar.'],
   ['Timeline', 'What you finished this week is at the end of the list. The moods it used to show were guesswork, so they’re gone.'],

@@ -19,13 +19,18 @@ export interface GardenSettings {
   me: string;
   /** Typing a letter anywhere opens the line to type in. */
   letterOpens: boolean;
+  /** Minutes of work, then minutes of break. */
+  work: 15 | 25 | 45;
+  rest: 5 | 10;
+  /** A soft sound when the time is up. */
+  chime: boolean;
   /** What sits in the middle of the atoms, in their own words. Empty means them. */
   middle: string;
 }
-const DEFAULTS: GardenSettings = { look: 'paper', light: 'day', friends: true, move: 1, crowd: 'all', contrast: 'normal', text: 'normal', letters: 'look', loud: false, letterOpens: true, helper: null, me: '', middle: '' };
+const DEFAULTS: GardenSettings = { look: 'paper', light: 'day', friends: true, move: 1, crowd: 'all', contrast: 'normal', text: 'normal', letters: 'look', loud: false, letterOpens: true, work: 25, rest: 5, chime: true, helper: null, me: '', middle: '' };
 const ALLOWED: { [K in Exclude<keyof GardenSettings, 'me' | 'middle'>]: readonly GardenSettings[K][] } = {
   look: LOOK_IDS, light: ['day', 'evening'], friends: [true, false], move: [0, 1, 2], crowd: ['few', 'some', 'all'],
-  contrast: ['normal', 'strong'], text: ['normal', 'large'], letters: ['look', 'legible'], loud: [true, false], letterOpens: [true, false], helper: [true, false, null],
+  contrast: ['normal', 'strong'], text: ['normal', 'large'], letters: ['look', 'legible'], loud: [true, false], letterOpens: [true, false], work: [15, 25, 45], rest: [5, 10], chime: [true, false], helper: [true, false, null],
 };
 const KEY = 'mind-manual.garden';
 

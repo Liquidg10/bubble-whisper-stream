@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import { AREAS, ballUrl, COLORS, faceUrl, orbUrl, type AreaId, type ColorId, type LookId } from './areas';
-import { isStarted, mainArea, sayLength, sayWhen, type GardenTask } from './model';
+import { isStarted, mainArea, sayAlong, sayLength, sayWhen, STAGES, type GardenTask } from './model';
 
 const GRAY = ['#dcd9d0', '#6f6a60'] as const;
 
@@ -13,8 +13,17 @@ const letters = (title: string, d: number, wide: number) => {
 
 export const Pin = () => <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 3h8l-1.2 6.2L18 13v2h-5v6l-1 1.5L11 21v-6H6v-2l3.2-3.8z" /></svg>;
 
+/** How far along something is, as a ring that fills. */
+export const Arc = ({ along }: { along: number }) => (
+  <svg className="arc" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48" /><circle className="on" cx="50" cy="50" r="48" pathLength={100} strokeDasharray={`${Math.round(Math.min(1, along) * 100)} 100`} /></svg>
+);
+/** The way from not started to done, with the part already covered filled in. `from` marks where this week began. */
+export const Track = ({ along, from }: { along: number; from?: number }) => (
+  <span className="track" aria-hidden="true" style={{ '--a': Math.min(1, along), '--b': from ?? 0 } as React.CSSProperties}><i />{STAGES.map(([at], i) => <u key={at} className={`${along >= at - 0.001 && (at || along) ? 'on' : ''} ${i === 4 ? 'end' : ''}`} style={{ left: `${at * 100}%` }} />)}</span>
+);
+
 interface OrbProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  task: Pick<GardenTask, 'title' | 'touches' | 'steps'> & { pinned?: boolean; matters?: boolean; working?: boolean | null };
+  task: Pick<GardenTask, 'title' | 'touches' | 'steps'> & { pinned?: boolean; matters?: boolean; working?: boolean | null; along?: number };
   look: LookId;
   d: number;
   /** Where its middle goes. Leave out to let it sit in the page. */
@@ -40,6 +49,7 @@ export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, 
       <i key={touched ?? 0} style={src ? { backgroundImage: `url(${src})` } : undefined} />
       {task.pinned && <span className="pin" aria-hidden="true"><Pin /></span>}
       {task.matters && <span className="seal" aria-hidden="true" />}
+      {task.along > 0 && <><Arc along={task.along} /><u className="arcbar" style={{ '--a': task.along } as React.CSSProperties} /></>}
       {extra}
       <b>{children ?? short(task.title, d)}</b>
     </Tag>
@@ -48,7 +58,7 @@ export const Orb = React.forwardRef<HTMLButtonElement, OrbProps>(({ task, look, 
 Orb.displayName = 'Orb';
 
 /** How a task is read out by a screen reader. */
-export const orbLabel = (t: GardenTask, now: Date) => [t.title, sayWhen(t, now), sayLength(t.minutes), isStarted(t) && 'started', t.pinned && 'pinned', t.matters && 'needs more attention'].filter(Boolean).join(', ');
+export const orbLabel = (t: GardenTask, now: Date) => [t.title, sayWhen(t, now), sayLength(t.minutes), sayAlong(t).toLowerCase() || (isStarted(t) && 'started'), t.pinned && 'pinned', t.matters && 'needs more attention'].filter(Boolean).join(', ');
 
 /** Which look is on, for small pictures that belong to it. */
 export const LookContext = createContext<LookId>('plain');

@@ -1,10 +1,10 @@
 /**
  * Where everything sits. Pure geometry, so it can be tested without a screen.
- * Up and down is always time. Sideways belongs to the person.
+ * In Bubbles, up is how much it matters and across is when.
  */
 import scenes from './scenes.json';
-import type { AreaId, LookId } from './areas';
-import { areasOf, placeOf, type GardenTask } from './model';
+import { AREA_IDS, type AreaId, type LookId } from './areas';
+import { areasOf, mainArea, weightOf, type GardenTask } from './model';
 
 export type Point = [number, number];
 interface SceneShape { aspect: number; center: Point; rings: Point[][] }
@@ -49,103 +49,67 @@ export function sizeOf(t: GardenTask, F: Frame): number {
 }
 
 /* ---------- Bubbles ---------- */
+/** 0 soon, 1 this week, 2 later, 3 no date. */
+export type When = 0 | 1 | 2 | 3;
+export const WHENS = ['Soon', 'This week', 'Later', 'No date'] as const;
+export interface Column { when: When; x0: number; x1: number }
 export interface BubbleLayout {
   spots: Spot[];
-  /** Tops of the three bands, and the bottom of the last. */
-  bands: Point[];
-  /** Below this line a task has no date. */
-  looseTop: number;
+  cols: Column[];
+  /** Where the highest and lowest bubbles reach. */
+  top: number; floor: number;
   hidden: number;
 }
-type Loose = Spot & { y0: number; y1: number };
+/** Today and tomorrow are both soon. */
+const whenOf = (t: GardenTask): When => (t.day != null ? (t.day <= 1 ? 0 : t.day <= 6 ? 1 : 2) : t.level);
+/** Further along a column is further off, so things due around the same time hang together. */
+const within = (t: GardenTask, when: When) => (t.day == null ? null : when === 0 ? (t.day <= 0 ? 0.28 : 0.72) : when === 1 ? (t.day - 1.5) / 5 : when === 2 ? Math.min(0.92, 0.1 + Math.log2(Math.max(1, t.day / 7)) / 4) : null);
 
-/** A nearly full band starts from tidy rows, keeping everyone's left-to-right order. */
-function lineUp(items: Loose[], rows: number, F: Frame) {
-  const left = F.l + (F.small && items[0] && placeOf(items[0].task) < 3 ? 46 : 0), lines: Loose[][] = Array.from({ length: rows }, () => []);
-  const sum = items.reduce((a, o) => a + o.d + 5, 0);
-  if (rows === 1 && sum < (F.r - left) * 0.62) return;
-  [...items].sort((a, b) => a.x - b.x).forEach((o) => { lines.reduce((a, b) => (b.reduce((n, x) => n + x.d, 0) < a.reduce((n, x) => n + x.d, 0) ? b : a)).push(o); });
-  lines.forEach((line, k) => {
-    const free = Math.max(0, F.r - left - line.reduce((a, o) => a + o.d, 0)) / Math.max(1, line.length);
-    let x = left + free / 2;
-    for (const o of line) { o.x = x + o.d / 2; x += o.d + free; if (rows > 1) o.y = o.y0 + (o.y1 - o.y0) * (k + 0.5) / rows; }
-  });
-}
-
-/** Circles find room without leaving their height. */
-function settle(items: Loose[], F: Frame, looseTop: number) {
-  for (let k = 0; k < 420; k++) {
-    let hit = false;
-    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
-      const a = items[i], b = items[j];
-      let dx = b.x - a.x; const dy = b.y - a.y, need = (a.d + b.d) / 2 + 5;
-      if (Math.hypot(dx, dy) >= need) continue;
-      hit = true;
-      const push = (need - Math.hypot(dx, dy)) / 2 * 0.55;
-      if (Math.abs(dx) < 1) dx = i % 2 ? 1 : -1;
-      const d = Math.hypot(dx, dy);
-      a.x -= dx / d * push * 1.3; b.x += dx / d * push * 1.3; a.y -= dy / d * push; b.y += dy / d * push;
-    }
-    for (const o of items) {
-      const r = o.d / 2;
-      o.x = clamp(o.x, F.l + r, F.r - r);
-      o.y = clamp(o.y, o.y0 + r, Math.max(o.y0 + r, o.y1 - r));
-      if (!F.small || o.y0 >= looseTop || o.x - r >= 92) continue;
-      // On a phone the name of each band sits at the left edge, so nothing rests on it.
-      const ex = o.x - clamp(o.x, 0, 98), ey = o.y - clamp(o.y, o.y0 - 18, o.y0 + 14), e = Math.hypot(ex, ey) || 1;
-      if (e < r + 2) { hit = true; o.x += Math.max(0.6, ex / e) * 2; o.y += Math.max(0.3, ey / e) * 2; }
-    }
-    if (!hit) return;
-  }
-}
-
+/**
+ * Up is how much it matters, across is when. What matters most is placed first and everything else
+ * finds the nearest free room, so nothing overlaps and nothing has to be first.
+ */
 export function layBubbles(tasks: GardenTask[], F: Frame): BubbleLayout {
-  // The floor holds one row of things with no date. The rest wait in the list until they're sorted.
-  const onFloor = (F.r - F.l) * (F.small ? 1.05 : 0.9);
-  let floor = 0;
-  const friendTop = F.floor - (F.friend ? F.friend * 0.74 : F.small ? 62 : 92), room = friendTop - F.top - (F.small ? 58 : 70);
-  // Each band gets as many rows as it needs while there is height for them, soonest first.
-  // What doesn't fit waits in the list, so nothing is ever stacked on top of something else.
-  const wide = (F.r - F.l) * (F.small ? 0.84 : 0.88), need = [0, 1, 2].map((l) => tasks.filter((t) => placeOf(t) === l).reduce((sum, t) => sum + sizeOf(t, F) + 5, 0) / wide);
-  const dated = tasks.filter((t) => placeOf(t) < 3), usual = dated.length ? dated.reduce((sum, t) => sum + sizeOf(t, F), 0) / dated.length : 100;
-  const rows = [1, 1, 1], most = Math.floor(room / (usual * 0.98));
-  for (let left = most - 3; left > 0; left--) { const l = [0, 1, 2].reduce((b, k) => (need[k] / rows[k] > need[b] / rows[b] + 0.01 ? k : b), 0); if (need[l] <= rows[l]) break; rows[l]++; }
-  const used = [0, 0, 0];
-  const shown = tasks.filter((t) => {
-    if (placeOf(t) === 3) return (floor += sizeOf(t, F) * (F.small ? 0.78 : 0.86)) <= onFloor;
-    const d = sizeOf(t, F) + 5;
-    if (used[placeOf(t)] && used[placeOf(t)] + d > wide * rows[placeOf(t)]) return false;
-    used[placeOf(t)] += d;
-    return true;
-  });
-  // A fuller band gets more height, so a busy week never squeezes today.
-  const full = [0, 1, 2].map((l) => Math.max(0.9, rows[l] > 1 ? rows[l] : used[l] / wide));
-  const sum = full[0] + full[1] + full[2];
-  let at = F.top;
-  const bands = full.map((f): Point => [at, at += room * f / sum]);
-  bands[2][1] += F.small ? 26 : 40;
-  const looseTop = friendTop - (F.small ? 58 : 84);
-  const spots = shown.map((task): Loose => {
-    const l = placeOf(task), loose = l === 3, b = loose ? [looseTop, F.floor - 2] : bands[l], d = sizeOf(task, F) * (loose ? (F.small ? 0.78 : 0.86) : 1);
-    const k = l === 1 ? ((task.day ?? 4) - 1) / 6 : l === 2 ? clamp(((task.day ?? 12) - 7) / 24, 0, 1) : rows[0] > 1 ? task.x * 7 % 1 : 0.3;
-    return {
-      task, d, x: F.l + d / 2 + task.x * (F.r - F.l - d),
-      y: loose ? F.floor - d / 2 : b[0] + d / 2 + k * (b[1] - b[0] - d) - (task.matters ? 8 : 0),
-      y0: b[0] + (F.small && l > 0 && l < 3 ? 16 : 0), y1: b[1] + (F.small && l === 1 ? 6 : 0),
-    };
-  });
-  [0, 1, 2, 3].forEach((l) => { if (l === 3 || used[l] > wide * rows[l] * 0.62) lineUp(spots.filter((s) => placeOf(s.task) === l), l === 3 ? 1 : rows[l], F); });
-  settle(spots, F, looseTop);
-  return { spots, bands, looseTop, hidden: tasks.length - shown.length };
+  const at = layAt(tasks, F, 1);
+  // A full screen draws everything a little smaller before it leaves anything out.
+  // If some still don't fit, a line at the bottom says how many, and it needs its own room.
+  return at.hidden ? [0.9, 0.8].map((by) => layAt(tasks, F, by)).find((o) => !o.hidden) ?? layAt(tasks, { ...F, floor: F.floor - 50 }, 0.8) : at;
 }
-
-/** What a place on the screen means when someone lets go there. Undefined means "same as before". */
-export function dayAtHeight(y: number, at: Pick<BubbleLayout, 'bands' | 'looseTop'>, was: GardenTask): number | null | undefined {
-  const [, week, later] = at.bands;
-  if (y > at.looseTop + 30) return placeOf(was) === 3 ? undefined : null;
-  if (y > later[0]) return placeOf(was) === 2 ? undefined : 12;
-  if (y > week[0]) return clamp(1 + Math.round((y - week[0]) / (week[1] - week[0]) * 5), 1, 6);
-  return placeOf(was) === 0 ? undefined : 0;
+function layAt(tasks: GardenTask[], F: Frame, by: number): BubbleLayout {
+  // A phone has room for three columns, so what has no date waits with what's later.
+  const l = F.small ? F.l : F.W * 0.06, r = F.small ? F.r : F.W * 0.94, top = F.top + 34, floor = F.floor - 2;
+  const inCol = (t: GardenTask): When => (F.small && whenOf(t) === 3 ? 2 : whenOf(t)), kinds: When[] = F.small ? [0, 1, 2] : [0, 1, 2, 3];
+  const load = kinds.map((k) => tasks.filter((t) => inCol(t) === k).reduce((sum, t) => sum + sizeOf(t, F) ** 2, 0)), all = load.reduce((a, b) => a + b, 0) || 1, least = load.map((n) => (F.small ? (n ? 0.29 : 0.2) : n ? 0.17 : 0.1)), spare = 1 - least.reduce((a, b) => a + b, 0);
+  let x = l;
+  const cols = kinds.map((when, i): Column => { const w = (r - l) * (least[i] + spare * (load[i] / all)), x0 = x; x += w; return { when, x0, x1: x }; });
+  const spots: Spot[] = [], order = tasks.map((t, i) => ({ t, i, w: weightOf(t) })).sort((a, b) => b.w - a.w || a.i - b.i), most = Math.max(0.3, ...order.filter(({ t }) => t.lift == null && !t.pinned).map((o) => o.w));
+  for (const { when, x0, x1 } of cols) {
+    const its = order.filter(({ t }) => inCol(t) === when), here: Spot[] = [], free = its.filter(({ t }) => t.lift == null && !t.pinned);
+    its.forEach(({ t, w }) => {
+      const d = Math.min(sizeOf(t, F) * by, x1 - x0 - 4), rad = d / 2, tall = Math.max(1, floor - top - d), rank = free.length > 1 ? 1 - free.findIndex((o) => o.t === t) / (free.length - 1) : w;
+      // Half by how much it matters, half by where that puts it among the others, so a column never bunches up.
+      const high = t.lift != null || t.pinned ? w : w / most * 0.55 + rank * 0.45, ty = top + rad + (1 - high) * tall;
+      const area = mainArea(t), lean = within(t, when) ?? (area ? (AREA_IDS.indexOf(area) + 0.5) / AREA_IDS.length : 0.5), tx = x0 + 2 + rad + clamp(lean, 0, 1) * Math.max(0, x1 - x0 - 4 - d);
+      let best: [number, number, number] | null = null;
+      for (let y = top + rad; y <= floor - rad + 0.5; y += 7) for (let px = x0 + 2 + rad; px <= x1 - 2 - rad + 0.5; px += 7) {
+        // Being at the right height matters more than being at the right day within a column. Alike ones pull together.
+        let cost = (y < ty ? (ty - y) * 3.2 : (y - ty) * 1.5) + Math.abs(px - tx) * 0.8;
+        if (best && cost - 24 * here.length >= best[2]) continue;
+        let hit = false;
+        for (const o of here) { const gap = Math.hypot(o.x - px, o.y - y) - o.d / 2 - rad; if (gap < 3) { hit = true; break; } if (area && mainArea(o.task) === area) cost += Math.min(24, gap * 0.12) - 24; }
+        if (!hit && (!best || cost < best[2])) best = [px, y, cost];
+      }
+      if (best) here.push({ task: t, x: best[0], y: best[1], d });
+    });
+    spots.push(...here);
+  }
+  return { spots, cols, top, floor, hidden: tasks.length - spots.length };
+}
+/** What letting go of a bubble here means: a new day, a new height, or both. Small slips change nothing. */
+export function dropAt(x: number, y: number, by: { x: number; y: number }, at: BubbleLayout, was: Spot): { day?: number | null; lift?: number } {
+  const col = at.cols.find((c) => x < c.x1) ?? at.cols.at(-1), from = at.cols.find((c) => was.x < c.x1) ?? at.cols.at(-1), half = was.d / 2, f = clamp((x - col.x0) / (col.x1 - col.x0), 0, 1);
+  const day = col === from ? undefined : [f < 0.5 ? 0 : 1, 2 + Math.min(4, Math.floor(f * 5)), 12, null][col.when];
+  return { ...(day !== undefined && { day }), ...(Math.abs(by.y) > 26 && { lift: 1 - clamp((y - at.top - half) / Math.max(1, at.floor - at.top - was.d), 0, 1) }) };
 }
 
 /* ---------- Day by day ---------- */

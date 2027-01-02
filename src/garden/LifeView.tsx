@@ -3,7 +3,7 @@ import { AREAS, spoken, TOP_IDS, grainUrl, insideOf, topOf, within, type AreaId,
 import { Atoms, atomSize, moonSize, packed, seatOf, tintOf, type Atom } from './atoms';
 import { layLife, type Frame } from './layout';
 import type { Parts } from './parts';
-import { areasOf, listOf, type Finished, type GardenTask } from './model';
+import { areasOf, listOf, sayAlong, type Finished, type GardenTask } from './model';
 
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const times = (n: number) => (n ? ['', 'Once', 'Twice'][n] ?? `${COUNT[n] ?? n} times` : '');
@@ -117,10 +117,11 @@ export function LifeView({ tasks, done, F, look, dark, still, talking, middle, p
           const its = t ? areasOf(t) : f.areas, title = t?.title ?? f.title, size = Math.max(14, Math.min(at.rowH * 0.44, (at.rowW - 30 - (t?.matters ? 20 : 0)) / (title.length * 0.54)));
           return (
             <div key={id} className={`job ${id === cur ? 'on' : ''} ${f ? 'did' : ''} ${touched.get(id) ? 'hit' : ''}`} style={{ '--tilt': `${[0.5, -0.4, 0.25, -0.55, 0.4, -0.2, 0.5, -0.35][i % 8]}deg` } as React.CSSProperties}>
-              <button type="button" className="strike" data-task={id} aria-pressed={!!f} aria-label={f ? `${title}. Struck off. Bring it back` : `${title}. ${its.length ? `Feeds ${named(its)}. ` : ''}Strike it off`}
+              <button type="button" className="strike" data-task={id} aria-pressed={!!f} aria-label={f ? `${title}. Struck off. Bring it back` : `${title}. ${its.length ? `Feeds ${named(its)}. ` : ''}${t && sayAlong(t) ? `${sayAlong(t)}. ` : ''}Strike it off`}
                 onPointerDown={(e) => { hand.current = e.pointerType; }} onPointerEnter={(e) => { if (e.pointerType === 'mouse' && t) { hand.current = 'mouse'; setCur(id); } }} onFocus={(e) => { if (t && e.currentTarget.matches(':focus-visible')) setCur(id); }}
                 onClick={(e) => (t ? press(e, t) : onBack(f))}>
                 <span className="cols" aria-hidden="true">{[...new Set(its.map(tintOf))].map((c) => <i key={c} style={{ '--c': c } as React.CSSProperties} />)}{look === 'paper' && <u style={{ backgroundImage: `url(${grainUrl()})` }} />}</span>
+                {t?.along > 0 && <i className="far-along" aria-hidden="true" style={{ '--a': t.along } as React.CSSProperties} />}
                 <span className="nm" style={{ fontSize: `${size.toFixed(1)}px` }}>{title}</span>
                 {t?.matters && <span className="seal" aria-hidden="true" />}
                 <svg viewBox="0 0 440 90" preserveAspectRatio="none" aria-hidden="true">

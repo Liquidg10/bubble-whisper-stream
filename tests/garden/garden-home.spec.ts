@@ -41,7 +41,7 @@ async function openGarden(page: Page, tasks: unknown[] = TASKS, settings: Record
     if (!localStorage.getItem('mind-manual.garden')) localStorage.setItem('mind-manual.garden', JSON.stringify(saved));
     class Ear extends EventTarget {
       onresult: (e: unknown) => void; onstart: () => void; onend: () => void;
-      start() { (window as unknown as { say: (t: string) => void }).say = (transcript) => this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal: true })] }); setTimeout(() => this.onstart?.()); }
+      start() { (window as unknown as { say: (t: string, f?: boolean) => void }).say = (transcript, isFinal = true) => this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal })] }); setTimeout(() => this.onstart?.()); }
       stop() { setTimeout(() => this.onend?.()); }
       abort() { this.onend?.(); }
     }
@@ -91,24 +91,77 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await expect(page.locator('.mm-garden')).toHaveAttribute('data-look', 'garden');
     });
 
-    test('dragging up brings a task closer, and undo puts it back', async ({ page }) => {
+    test('dragging left brings a task closer, dragging up makes it matter more, and undo puts it back', async ({ page }) => {
       await openGarden(page);
       await page.getByRole('button', { name: 'Bubbles' }).click();
-      const target = orb(page, 'flights');
+      const target = orb(page, 'flights'), carry = async (x: number, y: number) => {
+        const box = (await target.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 - 20, box.y + box.height / 2, { steps: 3 });
+        await page.mouse.move(x || box.x + box.width / 2, y || box.y + box.height / 2, { steps: 4 });
+        await page.mouse.up();
+      };
       await expect(target).toBeVisible();
       await page.waitForTimeout(900);
-      const box = (await target.boundingBox())!, today = (await page.locator('.mark').first().boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width / 2, box.y - 40, { steps: 4 });
-      await page.mouse.move(box.x + box.width / 2, today.y + 40, { steps: 4 });
-      await page.mouse.up();
+      const soon = (await page.locator('.whens > div').first().boundingBox())!;
+      await carry(soon.x + 20, 0);
       await expect(page.getByText('Book summer flights: Today.')).toBeVisible();
       const moved = (await saved(page, 'flights'))!;
       expect(moved.metadata.canonicalTask.due).toBeLessThan(Date.now() + DAY);
       expect(moved.metadata.kept).toEqual({ by: 'something older' });
       await page.getByRole('button', { name: 'Undo' }).click();
       await expect.poll(() => saved(page, 'flights')).toEqual(TASKS[3]);
+      await page.waitForTimeout(900);
+      await carry(0, soon.y + 70);
+      await expect(page.getByText('Book summer flights floats higher now.')).toBeVisible();
+      expect((await saved(page, 'flights'))!.metadata.canonicalTask.due).toBe(TASKS[3].metadata.canonicalTask.due);
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(() => saved(page, 'flights')).toEqual(TASKS[3]);
+    });
+
+    test('everyday words act before the sentence is over, and typing works from anywhere', async ({ page }) => {
+      await openGarden(page);
+      await page.getByRole('button', { name: 'Talk', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Listening' })).toBeVisible();
+      // Only half heard: the browser hasn't said the sentence is finished, and it never does here.
+      await page.evaluate(() => (window as unknown as { say: (t: string, f?: boolean) => void }).say('cross off the invoice', false));
+      await expect.poll(async () => (await saved(page, 'invoice'))!.completed, { timeout: 3000 }).toBe(true);
+      await page.keyboard.press('Escape');
+      await page.locator('.mm-garden').press('a');
+      const line = page.getByRole('textbox', { name: 'Say or type what you want' });
+      await expect(line).toHaveValue('a');
+      await line.fill('I’m halfway through the flights');
+      await page.keyboard.press('Enter');
+      await expect(page.getByText('Book summer flights: halfway.')).toBeVisible();
+      expect((await saved(page, 'flights'))!.metadata.garden.along).toBe(0.5);
+      await line.fill('go to atoms');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.mm-garden')).toHaveAttribute('data-screen', 'atoms');
+      await line.fill('go back');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.mm-garden')).not.toHaveAttribute('data-screen', 'atoms');
+    });
+
+    test('the timer survives a reload, offers a break, and keeps the minutes with the task', async ({ page }) => {
+      await openGarden(page);
+      await page.clock.install();
+      await page.reload();
+      await page.locator('.next').getByRole('button', { name: 'Start', exact: true }).click();
+      const id = (await page.locator('.stage .orb').getAttribute('data-task'))!;
+      await page.getByRole('button', { name: 'Work 25 minutes, then a break' }).click();
+      await expect(page.getByRole('timer')).toHaveText('25 minutes left');
+      await page.clock.fastForward(10 * 60_000);
+      await expect(page.getByRole('timer')).toHaveText('15 minutes left');
+      await page.reload();
+      await expect(page.getByText(/^15 minutes left/)).toBeVisible();
+      await page.clock.fastForward(16 * 60_000);
+      await expect(page.getByText('That’s 25 minutes.')).toBeVisible();
+      await expect.poll(async () => (await saved(page, id))!.metadata.focusSession?.actualMin).toBe(25);
+      await page.getByRole('button', { name: 'Take 5 minutes off' }).click();
+      await expect(page.getByText('Break, 5 minutes left')).toBeVisible();
+      await page.getByRole('button', { name: 'Put the timer away' }).click();
+      await expect(page.getByText(/minutes left/)).toHaveCount(0);
     });
 
     test('talking changes real tasks, and long sentences ask before leaving the device', async ({ page }) => {
@@ -195,7 +248,7 @@ for (const [device, viewport] of [['computer', { width: 1280, height: 800 }], ['
       await page.getByRole('button', { name: 'Talk', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Listening' })).toBeVisible();
       await say(page, 'I finished the invoice, the flights need attention and I am working on the form');
-      await expect(page.locator('.lines h2')).toHaveText(['This week', 'Working on now', 'Later', 'No date', 'Done this week']);
+      await expect(page.locator('.lines h2')).toHaveText(['This week', 'Working on now', 'Later', 'No date', 'Moved along this week', 'Done this week']);
       await expect(page.locator('.lines')).not.toContainText('Send the invoiceToday');
       await expect(page.getByRole('region', { name: 'Working on now' }).locator('[data-task=form]')).toBeVisible();
       await expect(page.locator('[data-task=flights] .num.red')).toBeVisible();

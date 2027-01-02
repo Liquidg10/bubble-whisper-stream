@@ -518,3 +518,49 @@
 .mm-garden .yourparts span > * { width: 34px; height: 34px; object-fit: contain; border-radius: 50%; box-sizing: border-box; }
 .mm-garden .yourparts b { display: block; font-weight: 700; line-height: 1.3; }
 .mm-garden .yourparts > u { font-weight: 600; text-underline-offset: 3px; }
+
+/* ---------- when, how far along, and the timer ---------- */
+.mm-garden .whens { position: fixed; inset: 0; pointer-events: none; }
+.mm-garden .whens > div { position: absolute; display: flex; justify-content: center; align-items: flex-start; }
+.mm-garden .whens > div:not(.first)::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 0; width: 2px; border-radius: 2px; background: linear-gradient(var(--tag),transparent); opacity: .5; }
+.mm-garden[data-look=plain] .whens > div:not(.first)::before { background: linear-gradient(var(--line),transparent); opacity: 1; }
+.mm-garden .orb.far { opacity: .3; }
+.mm-garden .arc, .mm-garden .clock { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.mm-garden :is(.arc, .clock) circle { transform: rotate(-90deg); transform-origin: 50px 50px; fill: none; stroke: #ffffff8c; stroke-width: 4; }
+.mm-garden :is(.arc, .clock) .on { stroke: var(--act); stroke-linecap: round; transition: stroke-dasharray .9s cubic-bezier(.3,.9,.3,1); }
+.mm-garden .orb:not(.drag) .arc { animation: garden-bob var(--t,7s) ease-in-out infinite alternate; }
+.mm-garden[data-move="0"] .orb .arc { animation: none; }
+.mm-garden[data-move="2"] .orb .arc { animation-name: garden-sway; }
+.mm-garden .arcbar { display: none; }
+.mm-garden[data-look=garden] .orb .arc { display: none; }
+.mm-garden[data-look=garden] .orb .arcbar { display: block; position: absolute; left: 20%; right: 20%; bottom: 7%; height: 5px; border-radius: 5px; background: linear-gradient(90deg,var(--act) calc(var(--a)*100%),#ffffffa6 0); animation: garden-bob var(--t,7s) ease-in-out infinite alternate; }
+.mm-garden[data-look=garden][data-move="0"] .orb .arcbar { animation: none; }
+.mm-garden .clock { inset: -13px; width: calc(100% + 26px); height: calc(100% + 26px); }
+.mm-garden .clock circle { stroke: var(--tag); opacity: .55; stroke-width: 3.4; }
+.mm-garden .clock .on { stroke: var(--act); opacity: 1; transition: stroke-dasharray 1s linear; }
+.mm-garden[data-look=paper] .clock .on, .mm-garden[data-look=tide] .clock .on { stroke: #ffd9a0; }
+.mm-garden .orb.resting i { filter: saturate(.55) brightness(1.06); }
+.mm-garden .track { position: relative; display: block; height: 22px; margin: 6px 11px 8px; }
+.mm-garden .track::before, .mm-garden .track i { content: ""; position: absolute; left: 0; top: 9px; height: 4px; width: 100%; border-radius: 4px; background: var(--plate2); }
+.mm-garden .track i { width: calc(var(--a)*100%); background: var(--act); transition: width .8s cubic-bezier(.3,.9,.3,1); }
+.mm-garden .track::after { content: ""; position: absolute; left: calc(var(--b)*100%); width: calc((var(--a) - var(--b))*100%); top: 9px; height: 4px; }
+.mm-garden .track u { position: absolute; top: 5px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--plate); border: 3px solid var(--plate2); transition: background .5s .3s,border-color .5s .3s; box-sizing: border-box; }
+.mm-garden .track u.on { background: var(--act); border-color: var(--act); }
+.mm-garden .track u.end { width: 18px; height: 18px; top: 2px; margin-left: -9px; }
+.mm-garden .far-along { display: block; height: 4px; max-width: 180px; margin-top: 5px; border-radius: 4px; background: linear-gradient(90deg,var(--act) calc(var(--a)*100%),var(--plate2) 0); }
+.mm-garden .line.came { grid-template-columns: minmax(0,1fr); padding-right: 24px; }
+.mm-garden .line.came .track { max-width: 420px; }
+.mm-garden .job .far-along { position: absolute; left: 14px; right: 14px; bottom: 5px; max-width: none; height: 3px; margin: 0; opacity: .55; background: linear-gradient(90deg,currentColor calc(var(--a)*100%),transparent 0); z-index: 1; }
+.mm-garden .next .timing { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; margin-top: 10px; }
+.mm-garden .next .timing b { font-size: calc(19px*var(--fs)); font-variant-numeric: tabular-nums; padding: 0 8px; width: 100%; }
+.mm-garden .next :is(.timing, .far-set) button { min-height: 44px; padding: 0 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; font-size: calc(15px*var(--fs)); }
+.mm-garden .next .far-set { margin-top: 6px; }
+.mm-garden .next .far-set .track { max-width: 300px; margin: 8px auto 0; }
+.mm-garden .next .far-set button[aria-pressed=true] { text-decoration: none; }
+.mm-garden .say.time { padding-left: 6px; }
+.mm-garden .say.time span { padding-left: 10px; }
+.mm-garden .say.time .at { text-decoration: none; font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(420px,calc(100vw - 130px)); }
+.mm-garden .say.time em { font-style: normal; font-weight: 500; }
+.mm-garden .line.did .what { display: flex; align-items: center; }
+.mm-garden .say.time { flex-wrap: wrap; row-gap: 0; }
+.mm-garden .say.time button { white-space: nowrap; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Bubble } from '@/types/bubble';
-import { belongsInGarden, changeBubble, firstStep, inOrder, isPersonal, isStarted, newBubble, placeOf, readFinished, readGarden, whyHere, readGardenTask, touchBubble, tieBubbles, untieBubble } from '../model';
+import { belongsInGarden, changeBubble, firstStep, inOrder, isPersonal, isStarted, newBubble, readFinished, readGarden, whyHere, readGardenTask, touchBubble, tieBubbles, untieBubble, weightOf } from '../model';
 
 const now = new Date(2026, 11, 30, 10, 0), DAY = 864e5;
 const old = (over: Partial<Bubble> = {}): Bubble => ({ id: 'a', type: 'Task', content: 'Send tax papers', createdAt: 1, updatedAt: 1, x: 100, y: 50, size: 0.5, tags: [], ...over } as Bubble);
@@ -34,7 +34,7 @@ describe('pins, reasons and finished things', () => {
   it('a pin comes first and keeps the date', () => {
     const [first] = readGarden([soon, changeBubble(later, { pin: true }, now)], now);
     expect(first).toMatchObject({ title: 'Cancel the gym', pinned: true, day: 9, level: 2 });
-    expect(placeOf(first)).toBe(0);
+    expect(weightOf(first)).toBe(1);
     expect(whyHere(first, now)).toMatch(/^You pinned it to the top\. It’s for /);
   });
   it('says why, and the reason moves with the day', () => {
